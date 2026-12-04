@@ -312,12 +312,12 @@ export function OrganizationJsonLd({ coverage }: { coverage: CoverageFacts }) {
     founder: {
       "@type": "Organization",
       name: "Nyuchi",
-      url: "https://nyuchi.com",
+      url: "https://www.nyuchi.com",
     },
     parentOrganization: {
       "@type": "Organization",
       name: "Nyuchi Technology",
-      url: "https://nyuchi.com",
+      url: "https://www.nyuchi.com",
     },
     areaServed: {
       "@type": "Place",

@@ -239,4 +239,4 @@ Versions released before 2026-10-04 are not renumbered.
 
 "Ndiri nekuti tiri" — I am because we are
 
-Built with love by [Nyuchi Technologies](https://nyuchi.com)
+Built with love by [Nyuchi Technologies](https://www.nyuchi.com)

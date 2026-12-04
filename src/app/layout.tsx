@@ -74,7 +74,7 @@ export async function generateMetadata(): Promise<Metadata> {
       'African economy',
       'news aggregator',
     ],
-    authors: [{ name: 'Nyuchi', url: 'https://nyuchi.com' }],
+    authors: [{ name: 'Nyuchi', url: 'https://www.nyuchi.com' }],
     creator: 'Nyuchi',
     publisher: 'Mukoko News',
     formatDetection: {

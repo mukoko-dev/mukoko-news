@@ -256,4 +256,4 @@ needs adding before the "open-source contributors" framing is accurate.
 
 "Ndiri nekuti tiri" — I am because we are
 
-Built by [Nyuchi Web Services](https://nyuchi.com) and contributors.
+Built by [Nyuchi Web Services](https://www.nyuchi.com) and contributors.
