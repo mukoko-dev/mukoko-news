@@ -12,8 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Topic pages stop timing out in the query planner** (#324, refs #325). `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
+- **The byline directory names its covering index** (`authorName_1_datePublished_-1_covering`, #324), so the planner stops trialling six plans before choosing the one it always chooses. A dropped index falls back to an unhinted read and logs it.
+
 ### Changed
 
+- **MongoDB connection pools are capped at 10 per client** (#324), with idle connections closed after a minute. Each Vercel function instance builds three clients, and the driver default of 100 per pool let a spike ask the shared cluster for far more connections than a page needs.
 - **A failed Nyuchi API call no longer falls back to MongoDB.** `viaGateway` used to run the direct Atlas read whenever `api.nyuchi.com` errored, which moved load onto the cluster exactly when something was already slow. With the API enabled, a failure now logs `[gateway-unavailable]` and either returns the caller's degraded result or rethrows, so Next's caches keep their last good answer: a gateway `fetch` with `next.revalidate` and an `unstable_cache` entry keep serving while revalidation fails, and an ISR page keeps its last good render. With nothing cached: the topic page shows "temporarily unavailable" (`ok: false`), the related rail is empty, the analytics console answers `ok: false` / `answered: false` with empty tables, the coverage claim uses the pinned country list, and `/insights` and its export fail without caching the error. The direct reads still run when the API is not enabled (`NEWS_DATA_SOURCE=mongo` or unconfigured).
 - **Search says it is busy instead of scanning the collection.** When Atlas Search fails or times out, `searchArticles` throws `SearchBusyError` instead of retrying as a case-insensitive regex `find`, which no index can serve. The new `searchArticlesWithStatusAction` returns `{ articles, busy }`, and the search page shows "Search is busy right now" with a retry instead of "No results found". `searchArticlesAction` still returns a plain list.
 - **Every read on these paths has a time limit.** `$search` runs with `maxTimeMS: 5000` (`SEARCH_MAX_TIME_MS`). The `feedSources` reads in `getArticles` (country filter), the article page, NewsBytes, search and `getArticlesByIds` now carry `QUERY_MAX_TIME_MS`.

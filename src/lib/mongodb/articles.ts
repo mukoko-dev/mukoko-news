@@ -1000,7 +1000,7 @@ export function articlesFromApi(docs: unknown[], sources: unknown[]): Article[] 
 export async function getTopicTimeline(
   slug: string,
   params: { days?: number; limit?: number } = {}
-): Promise<{ articles: Article[]; total: number }> {
+): Promise<{ articles: Article[]; total: number; capped?: boolean }> {
   const db = await getDb()
   const days = clampInt(params.days, 1, 90, 30)
   const limit = clampInt(params.limit, 1, MAX_LIMIT, 100)
@@ -1027,21 +1027,35 @@ export async function getTopicTimeline(
   }
 
   const col = db.collection<MongoArticle>('articles')
-  const [docs, total] = await Promise.all([
-    col
-      .find(filter, { projection: LIST_PROJECTION })
-      .sort({ datePublished: -1 })
-      .limit(limit)
-      .maxTimeMS(QUERY_MAX_TIME_MS)
-      .toArray(),
-    col.countDocuments(filter, { limit: TOTAL_COUNT_CAP, maxTimeMS: QUERY_MAX_TIME_MS }),
-  ])
+
+  // Hinted, like every other feed read (see FEED_INDEX), and with no count.
+  //
+  // The `$or` has branches no index carries (plain-string tags, aiKeywords), so
+  // the only usable plan is the newest-first walk of the date index. Left
+  // unhinted, the planner still races every candidate index first, and on a
+  // loaded cluster that race alone outlives `maxTimeMS`: this read was the
+  // largest error group on Vercel ("error while multiplanner was selecting best
+  // plan"), and on 2026-12-11 a bare `explain` of it did not return in 60s.
+  //
+  // The parallel `countDocuments` was a second pass over the WHOLE window, and
+  // because every tag test needs the document, it fetched every article in the
+  // last `days` days (the bodies and embedding included, before projection) just
+  // to print a number. The page shows how many reports it found, so the total is
+  // now the length of what was read: exact below `limit`, and a floor at it.
+  const docs = await findFeed<MongoArticle>(col, filter, (c) =>
+    c.sort({ datePublished: -1 } as never).limit(limit).maxTimeMS(QUERY_MAX_TIME_MS),
+  )
 
   const sourceIds = [...new Set(docs.map(d => d.feedSourceId))]
   const sources = await db.collection<MongoFeedSource>('feedSources')
     .find({ _id: { $in: sourceIds } })
+    .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
   const sourceMap = new Map(sources.map(s => [s._id, s]))
 
-  return { articles: docs.map(d => toArticle(d, sourceMap.get(d.feedSourceId))), total }
+  return {
+    articles: docs.map(d => toArticle(d, sourceMap.get(d.feedSourceId))),
+    total: docs.length,
+    capped: docs.length >= limit,
+  }
 }
