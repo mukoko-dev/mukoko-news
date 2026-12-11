@@ -41,6 +41,10 @@ import {
   runCorpusPreview,
   getCoverageConcentration,
   getQueryFacets,
+  unavailableCorpusResult,
+  unavailableCorpusPreview,
+  EMPTY_CONCENTRATION,
+  EMPTY_FACETS,
   type CorpusQueryParams,
   type CorpusQueryResult,
   type CorpusPreview,
@@ -130,7 +134,10 @@ export async function runCorpusQueryAction(params: unknown): Promise<CorpusQuery
   return viaGateway(
     'analytics.corpus',
     () => fetchCorpusQuery(query),
-    () => runCorpusQuery(query)
+    () => runCorpusQuery(query),
+    // API down: say the query could not be answered (`ok: false`) rather than
+    // running the heaviest read in the app against Atlas instead.
+    () => unavailableCorpusResult(query)
   )
 }
 
@@ -163,7 +170,8 @@ export async function runCorpusPreviewAction(params: unknown): Promise<CorpusPre
   return viaGateway(
     'analytics.preview',
     () => fetchCorpusPreview(query),
-    () => runCorpusPreview(query)
+    () => runCorpusPreview(query),
+    () => unavailableCorpusPreview(query)
   )
 }
 
@@ -212,11 +220,24 @@ const cachedFacets = unstable_cache(
  */
 export async function getCoverageConcentrationAction(days = 30): Promise<CoverageConcentration> {
   await requireViewer()
-  return cachedConcentration(clampInt(days, 1, 365, 30))
+  const window = clampInt(days, 1, 365, 30)
+  try {
+    return await cachedConcentration(window)
+  } catch (error) {
+    // Only reached with no cached entry: a failed revalidation keeps the last
+    // good one. Empty-but-typed, so the console renders without the table.
+    console.error('[analytics:concentration]', error)
+    return EMPTY_CONCENTRATION(window)
+  }
 }
 
 /** The filter values the corpus can actually answer for, to populate the console's controls. */
 export async function getQueryFacetsAction(days = 90): Promise<QueryFacets> {
   await requireViewer()
-  return cachedFacets(clampInt(days, 1, 365, 90))
+  try {
+    return await cachedFacets(clampInt(days, 1, 365, 90))
+  } catch (error) {
+    console.error('[analytics:facets]', error)
+    return EMPTY_FACETS
+  }
 }

@@ -36,12 +36,12 @@ vi.mock("@/lib/actions/feed", () => ({
       today_articles: 0,
     },
   })),
-  searchArticlesAction: vi.fn(async () => []),
+  searchArticlesWithStatusAction: vi.fn(async () => ({ articles: [], busy: false })),
 }));
 
-import { searchArticlesAction } from "@/lib/actions/feed";
+import { searchArticlesWithStatusAction } from "@/lib/actions/feed";
 
-const searchAction = vi.mocked(searchArticlesAction);
+const searchAction = vi.mocked(searchArticlesWithStatusAction);
 
 function typeQuery(value: string) {
   const input = screen.getByRole("searchbox", { name: /search african news/i });
@@ -113,5 +113,27 @@ describe("the search page's submit control", () => {
 
     typeQuery("harare");
     expect(button).toBeEnabled();
+  });
+});
+
+describe("when the search itself cannot run", () => {
+  beforeEach(() => {
+    searchAction.mockClear();
+  });
+
+  /**
+   * "No results found" is a claim about the corpus. When Atlas Search failed or
+   * timed out, the honest answer is that search is busy — and the server no
+   * longer falls back to a collection scan to avoid saying so.
+   */
+  it('says search is busy instead of "No results found"', async () => {
+    searchAction.mockResolvedValueOnce({ articles: [], busy: true });
+    render(<SearchPage />);
+    typeQuery("mining");
+
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
+
+    expect(await screen.findByText(/search is busy right now/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no results found/i)).not.toBeInTheDocument();
   });
 });

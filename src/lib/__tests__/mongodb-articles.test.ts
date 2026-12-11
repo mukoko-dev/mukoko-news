@@ -22,6 +22,8 @@ import {
   searchArticles,
   getSavedArticles,
   getTopicTimeline,
+  SearchBusyError,
+  SEARCH_MAX_TIME_MS,
   encodeSavedCursor,
   decodeSavedCursor,
   SAVED_PAGE_MAX,
@@ -722,35 +724,27 @@ describe('searchArticles', () => {
     });
   });
 
-  it('degrades to a regex scan when the Atlas Search index is not active', async () => {
-    // The index can be missing or still building on a fresh cluster. Search
-    // returning zero results looks identical to "no matches" to a reader, so
-    // the fallback is the difference between a working search box and a dead one.
-    const articles = collectionStub({
-      aggregate: [new Error('index not found')],
-      find: [[articleDoc()]],
-    });
-    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
-
-    const results = await searchArticles('cyclone', 10);
-
-    expect(results).toHaveLength(1);
-    expect(articles.findCalls[0].filter).toMatchObject({
-      status: { $in: ['approved', 'published'] },
-    });
-    expect(articles.findCalls[0].projection).toEqual(LIST_PROJECTION);
-  });
-
-  it('escapes regex metacharacters in the fallback query', async () => {
-    // The query string is reader input. `.*` unescaped matches every article,
-    // and an unbalanced `(` throws a SyntaxError mid-request.
-    const articles = collectionStub({ aggregate: [new Error('no index')], find: [[]] });
+  it('caps the search at its own short time budget', async () => {
+    const articles = collectionStub({ aggregate: [[]] });
     useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
 
-    await searchArticles('a.*b(', 10);
+    await searchArticles('cyclone', 10);
 
-    const filter = articles.findCalls[0].filter as { $or: Array<{ headline?: RegExp }> };
-    expect(filter.$or[0].headline?.source).toBe('a\\.\\*b\\(');
+    expect(articles.aggregateCalls[0].options).toEqual({ maxTimeMS: SEARCH_MAX_TIME_MS });
+    expect(SEARCH_MAX_TIME_MS).toBeLessThanOrEqual(5000);
+  });
+
+  it('says search is busy when Atlas Search fails, and never falls back to a regex scan', async () => {
+    // The old fallback was a case-insensitive regex `find`: no index can serve
+    // it, so it scanned the collection — and it ran exactly when search was
+    // already failing. A "busy" answer costs nothing.
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const articles = collectionStub({ aggregate: [new Error('index not found')] });
+    useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
+
+    await expect(searchArticles('cyclone', 10)).rejects.toBeInstanceOf(SearchBusyError);
+    expect(articles.find).not.toHaveBeenCalled();
+    quiet.mockRestore();
   });
 
   it('post-filters by country against the sources that actually belong to it', async () => {

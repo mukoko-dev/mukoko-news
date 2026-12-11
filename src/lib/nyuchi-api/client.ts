@@ -16,14 +16,29 @@
  * `NEWS_DATA_SOURCE` picks the path: `gateway` (the default) or `mongo`. The
  * gateway path is taken only when it is CONFIGURED — `NYUCHI_API_URL` plus the
  * internal key pair `NYUCHI_API_CLIENT_ID` / `NYUCHI_API_CLIENT_SECRET`. With
- * any of those unset, every read runs exactly as it did before. And when the
- * gateway is configured but a call fails, `viaGateway` falls back to the
- * direct read for that call and logs `[gateway-fallback]`, so a gateway outage
- * degrades to today's behaviour instead of to an error page.
+ * any of those unset, every read runs exactly as it did before.
  *
- * The fallback is a migration aid, not a design: once a path has been clean
- * for two weeks it is deleted, and with the last one goes this app's
- * `MONGODB_URI`.
+ * WHEN THE GATEWAY FAILS, NOTHING FALLS BACK TO MONGODB
+ * -----------------------------------------------------
+ * `viaGateway` used to answer a failed gateway call by running the direct
+ * MongoDB read instead. That moved the load onto Atlas at exactly the moment
+ * something was already slow or down — a gateway outage became an Atlas
+ * stampede, the failure mode of 2026-10-02 in reverse. Now a failed call logs
+ * `[gateway-unavailable]` and either returns the caller's `unavailable` value
+ * (an empty-but-typed, explicitly degraded result) or rethrows, so:
+ *
+ *   - a gateway `fetch` with `next.revalidate` keeps serving its last good
+ *     response from Next's data cache while revalidation fails;
+ *   - a read inside `unstable_cache` keeps its last good entry, because a
+ *     throwing revalidation is not cached;
+ *   - an ISR page whose render throws keeps serving the last good page;
+ *   - with nothing cached yet, the caller's own fail-soft path renders the
+ *     degraded state (`ok: false`, an empty rail, the pinned country list).
+ *
+ * The direct read still runs when the gateway is NOT enabled
+ * (`NEWS_DATA_SOURCE=mongo`, or the API unconfigured) — that switch is the
+ * deliberate way back to Atlas, and it is an operator decision, not an
+ * automatic one.
  *
  * SERVER ONLY. The key pair is a first-party credential; it is read from
  * server env and must never reach a client bundle. Import this only from
@@ -87,7 +102,7 @@ export interface GatewayGetOptions {
   revalidate: number
   /** Cache tags, so a future `revalidateTag` can drop them. */
   tags?: string[]
-  /** Whole-call budget. A slow gateway falls back rather than holding the render. */
+  /** Whole-call budget. A slow gateway fails fast rather than holding the render. */
   timeoutMs?: number
 }
 
@@ -159,23 +174,32 @@ export async function gatewayGet<T>(
 }
 
 /**
- * Run `viaApi` when the gateway is enabled, else `direct`; if `viaApi` throws,
- * log it and run `direct` instead.
+ * Run `viaApi` when the gateway is enabled, else `direct`.
  *
- * `name` is the read being migrated, so the logs say which path fell back and
- * how often — the evidence for deleting the fallback, or for not doing so yet.
+ * If `viaApi` fails, log `[gateway-unavailable]` and return `unavailable()`
+ * when the caller supplied one, else rethrow. It never runs `direct` after a
+ * gateway failure: see "WHEN THE GATEWAY FAILS" above for why, and for where
+ * the last good answer comes from instead.
+ *
+ * Do not pass `unavailable` from inside `unstable_cache`: the degraded value
+ * would be cached as if it were an answer. Rethrowing there is what keeps the
+ * last good entry.
+ *
+ * `name` is the read, so the logs say which path failed and how often.
  */
 export async function viaGateway<T>(
   name: string,
   viaApi: () => Promise<T>,
   direct: () => Promise<T>,
+  unavailable?: () => T,
 ): Promise<T> {
   if (!gatewayEnabled()) return direct()
   try {
     return await viaApi()
   } catch (error) {
     const status = error instanceof GatewayError ? error.status : null
-    console.warn(`[gateway-fallback] ${name}${status ? ` (${status})` : ''}:`, (error as Error)?.message)
-    return direct()
+    console.warn(`[gateway-unavailable] ${name}${status ? ` (${status})` : ''}:`, (error as Error)?.message)
+    if (unavailable) return unavailable()
+    throw error
   }
 }

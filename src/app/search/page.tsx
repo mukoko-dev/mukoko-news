@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { CategoryChip } from "@/components/ui/category-chip";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { type Article, type Category } from "@/lib/api";
-import { getCategoriesAction, getTrendingCategoriesAction, getStatsAction, searchArticlesAction } from "@/lib/actions/feed";
+import { getCategoriesAction, getTrendingCategoriesAction, getStatsAction, searchArticlesWithStatusAction } from "@/lib/actions/feed";
 import { useMeter } from "@/hooks/use-meter";
 import { MeterWall } from "@/components/access/meter-wall";
 
@@ -21,6 +21,8 @@ export default function SearchPage() {
   const [loading, setLoading] = useState(false);
   const [insightsLoading, setInsightsLoading] = useState(true);
   const [searchMethod, setSearchMethod] = useState<'semantic' | 'keyword' | null>(null);
+  // True when the search itself could not run (not when nothing matched).
+  const [searchBusy, setSearchBusy] = useState(false);
 
   // Searching is metered for readers without an account (5, see @/lib/access).
   const searchMeter = useMeter("searches");
@@ -108,12 +110,14 @@ export default function SearchPage() {
     setActiveQuery(searchQuery);
 
     try {
-      const articles = await searchArticlesAction(searchQuery, 50, { category: category || undefined });
+      const { articles, busy } = await searchArticlesWithStatusAction(searchQuery, 50, { category: category || undefined });
       setResults(articles);
-      setSearchMethod('keyword');
+      setSearchBusy(busy);
+      setSearchMethod(busy ? null : 'keyword');
     } catch (error) {
       console.error("Search error:", error);
       setResults([]);
+      setSearchBusy(true);
       setSearchMethod(null);
     } finally {
       setLoading(false);
@@ -261,6 +265,20 @@ export default function SearchPage() {
               {results.map((article, index) => (
                 <ArticleCard key={article.id} article={article} index={index} />
               ))}
+            </div>
+          ) : searchBusy ? (
+            <div className="text-center py-16" role="status">
+              <h3 className="font-serif text-xl font-bold mb-2">Search is busy right now</h3>
+              <p className="text-text-secondary mb-4">
+                We couldn&apos;t run your search just now. Please try again in a moment.
+              </p>
+              <button
+                type="button"
+                onClick={() => performSearch(activeQuery, selectedCategory)}
+                className="text-primary font-medium hover:underline"
+              >
+                Try again
+              </button>
             </div>
           ) : (
             <div className="text-center py-16">

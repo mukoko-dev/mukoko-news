@@ -1,6 +1,7 @@
 /**
  * The analytics console, `/insights` and the coverage claim through the Nyuchi
- * API — and back to Atlas when the API cannot answer.
+ * API — and NOT back to Atlas when the API cannot answer: a degraded result,
+ * or a throw that lets the cache keep its last good answer.
  *
  * The direct MongoDB modules are mocked with spies, so each test can say which
  * path served it. The API is a stubbed `fetch`.
@@ -13,6 +14,10 @@ const direct = {
   runCorpusPreview: vi.fn(async () => ({ answered: false, total: 0, source: 'mongo' })),
   getCoverageConcentration: vi.fn(async () => ({ source: 'mongo' })),
   getQueryFacets: vi.fn(async () => ({ countries: [], categories: [], source: 'mongo' })),
+  unavailableCorpusResult: vi.fn(() => ({ ok: false, total: 0, source: 'unavailable' })),
+  unavailableCorpusPreview: vi.fn(() => ({ answered: false, total: 0, source: 'unavailable' })),
+  EMPTY_CONCENTRATION: (days: number) => ({ days, countries: [], uncovered: [], singleSourceCount: 0, source: 'empty' }),
+  EMPTY_FACETS: { countries: [], categories: [], source: 'empty' },
 }
 const insightsDirect = {
   getCorpusSummary: vi.fn(async () => ({ ok: true, source: 'mongo' })),
@@ -90,13 +95,13 @@ describe('the console query', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
-  it('falls back to the direct read when the API answers 503', async () => {
+  it('answers ok:false when the API answers 503, and never runs the query against Atlas', async () => {
     configure()
     mockFetch.mockResolvedValueOnce(new Response('{}', { status: 503 }))
     const { runCorpusQueryAction } = await import('@/lib/actions/analytics')
     const result = await runCorpusQueryAction({ q: 'fuel' })
-    expect(result).toMatchObject({ source: 'mongo' })
-    expect(direct.runCorpusQuery).toHaveBeenCalledOnce()
+    expect(result).toMatchObject({ ok: false, source: 'unavailable' })
+    expect(direct.runCorpusQuery).not.toHaveBeenCalled()
   })
 
   it('makes no request at all when the API is not configured', async () => {
@@ -119,6 +124,15 @@ describe('the anonymous preview', () => {
     expect(preview).toMatchObject({ answered: true, total: 7 })
     expect(direct.runCorpusPreview).not.toHaveBeenCalled()
   })
+
+  it('answers answered:false when the API is down, without touching Atlas', async () => {
+    configure()
+    mockFetch.mockRejectedValueOnce(new TypeError('fetch failed'))
+    const { runCorpusPreviewAction } = await import('@/lib/actions/analytics')
+    const preview = await runCorpusPreviewAction({ countries: ['NG'] })
+    expect(preview).toMatchObject({ answered: false, source: 'unavailable' })
+    expect(direct.runCorpusPreview).not.toHaveBeenCalled()
+  })
 })
 
 describe('coverage concentration', () => {
@@ -139,6 +153,16 @@ describe('coverage concentration', () => {
     // `null` is "could not read places", never "everything is covered".
     expect(result.uncovered.length).toBeGreaterThan(40)
     expect(result.uncovered.some((c) => c.code === 'ZW')).toBe(false)
+  })
+
+  it('renders an empty table when the API is down and nothing is cached', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    configure()
+    mockFetch.mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    const { getCoverageConcentrationAction } = await import('@/lib/actions/analytics')
+    const result = await getCoverageConcentrationAction(30)
+    expect(result).toMatchObject({ days: 30, countries: [], source: 'empty' })
+    expect(direct.getCoverageConcentration).not.toHaveBeenCalled()
   })
 })
 
@@ -166,13 +190,19 @@ describe('/insights', () => {
     expect(insightsDirect.getCorpusSummary).not.toHaveBeenCalled()
   })
 
-  it('falls back to the direct panels when the API is down', async () => {
+  it('throws when the API is down, so ISR keeps the last good page, and never runs the Atlas panels', async () => {
     configure()
     mockFetch.mockRejectedValueOnce(new TypeError('fetch failed'))
     const { getInsightsBundleAction } = await import('@/lib/actions/insights')
+    await expect(getInsightsBundleAction()).rejects.toThrow()
+    expect(insightsDirect.getCorpusSummary).not.toHaveBeenCalled()
+  })
+
+  it('still reads the Atlas panels when the API is not enabled', async () => {
+    const { getInsightsBundleAction } = await import('@/lib/actions/insights')
     const bundle = await getInsightsBundleAction()
     expect(bundle.summary).toMatchObject({ source: 'mongo' })
-    expect(insightsDirect.getCorpusSummary).toHaveBeenCalledOnce()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 })
 
