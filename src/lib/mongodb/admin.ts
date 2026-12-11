@@ -7,7 +7,7 @@
  * (see src/lib/admin/gateway.ts).
  */
 
-import { getDb } from './client'
+import { getDb, QUERY_MAX_TIME_MS } from './client'
 
 export interface AdminSource {
   id: string
@@ -109,19 +109,28 @@ export async function getAdminStats(): Promise<AdminStats> {
 }
 
 /**
- * Totals from the engagement event collections the like/view/save
- * Route Handlers write (`articleLikes`, `articleSaves`, `articleViews`).
- * Views are deduplicated per session per day by the Route Handler, so
- * `viewEvents` counts tracked view events — not raw page loads.
+ * Totals from the engagement collections the like/view/save Route Handlers
+ * write (`articleLikes`, `articleSaves`, and the view rollup).
+ *
+ * `viewEvents` is the legacy `articleViews` rows (one per session per day,
+ * written until views moved to the daily rollup; read from collection metadata,
+ * not counted) plus the sum of `articleViewDaily.views` (non-bot view requests
+ * since then).
  */
 export async function getAdminEngagementTotals(): Promise<AdminEngagementTotals> {
   const db = await getDb()
-  const [likes, saves, viewEvents] = await Promise.all([
+  const [likes, saves, legacyViews, rollup] = await Promise.all([
     db.collection('articleLikes').countDocuments({}),
     db.collection('articleSaves').countDocuments({}),
-    db.collection('articleViews').countDocuments({}),
+    db.collection('articleViews').estimatedDocumentCount(),
+    db
+      .collection('articleViewDaily')
+      .aggregate<{ n: number }>([{ $group: { _id: null, n: { $sum: '$views' } } }], {
+        maxTimeMS: QUERY_MAX_TIME_MS,
+      })
+      .toArray(),
   ])
-  return { likes, saves, viewEvents }
+  return { likes, saves, viewEvents: legacyViews + (rollup[0]?.n ?? 0) }
 }
 
 /** Title-case a category slug for display ("arts-culture" → "Arts Culture"). */

@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A view no longer writes the article.** `POST /api/articles/[id]/view` makes one `_id`-only existence read and one upsert of `$inc: {views: 1}` into a daily rollup, `articleViewDaily` (`_id` `<articleId>:<YYYY-MM-DD>`). It used to make four round trips: read the article, insert one `articleViews` document per session per day, `$inc` `viewsCount` on the article document, and read the article again. Nothing in this app reads `articles.viewsCount`, which stops growing. The response keeps its shape (`success`, `views`) and adds `counted`. `views` is now today's count for the article.
+- **Bots are not counted.** Requests whose User-Agent is missing or plainly automated (crawlers, link unfurlers, headless browsers, HTTP libraries; `src/lib/bots.ts`) get `counted: false` without a database call. The per-IP rate limit is unchanged.
+- **View de-duplication moved to the browser.** The article page sends at most one view per article per tab (`sessionStorage`), in place of the per-session-per-day unique insert. The `mukoko_session` cookie is still set as the privacy page describes.
+- The admin "view events" total is the legacy `articleViews` count, read from collection metadata, plus the rollup's summed views.
+
 ## [4.84.0] - 2026-11-28
 
 What merged to `main` after v4.83.0. This is the next minor above the highest tag, v4.83.5: the staging patch tags v4.83.1 to v4.83.5 pushed the highest tag past `VERSION` (4.83.0), so every push to `main` since 2026-11-07 failed the release policy check ("Version 4.83.0 is not allowed after 4.83.5 on main: the policy allows 4.84.0") and tagged nothing. Staging is retired, so this is the last release to reconcile it.
