@@ -18,6 +18,7 @@ import { getDb } from '@/lib/mongodb/client';
 // limiter from src/lib/rate-limit.ts), isolated per test via unique IPs.
 vi.mock('@/lib/mongodb/client', () => ({
   getDb: vi.fn(),
+  QUERY_MAX_TIME_MS: 15000,
 }));
 
 // ⚠️ Likes and saves are ACCOUNT-ONLY as of the reader tier model, so this
@@ -88,11 +89,21 @@ function nextIp(): string {
   return `10.${Math.floor(ipCounter / 65536) % 256}.${Math.floor(ipCounter / 256) % 256}.${ipCounter % 256}`;
 }
 
-function makeRequest(path: string, ip: string, cookie?: string, method = 'POST'): NextRequest {
+const BROWSER_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+function makeRequest(
+  path: string,
+  ip: string,
+  cookie?: string,
+  method = 'POST',
+  userAgent: string | null = BROWSER_UA,
+): NextRequest {
   return new NextRequest(`http://localhost${path}`, {
     method,
     headers: {
       'x-forwarded-for': ip,
+      ...(userAgent ? { 'user-agent': userAgent } : {}),
       ...(cookie ? { cookie } : {}),
     },
   });
@@ -286,45 +297,67 @@ describe('/api/articles/[id]/like', () => {
 });
 
 describe('POST /api/articles/[id]/view', () => {
-  it('records a view and returns the updated count', async () => {
-    const articles = makeCollection({
-      findOne: vi
-        .fn()
-        .mockResolvedValueOnce({ _id: 'a-2', viewsCount: 7 }) // existence check
-        .mockResolvedValueOnce({ viewsCount: 8 }), // post-increment read
-    });
-    const cols = useDb({ articles, articleViews: makeCollection() });
+  it('records a view as one upsert into the daily rollup and never writes the article', async () => {
+    const articles = makeCollection({ findOne: vi.fn().mockResolvedValue({ _id: 'a-2' }) });
+    const rollup = makeCollection({ findOneAndUpdate: vi.fn().mockResolvedValue({ views: 8 }) });
+    const cols = useDb({ articles, articleViewDaily: rollup, articleViews: makeCollection() });
 
     const res = await viewPost(makeRequest('/api/articles/a-2/view', nextIp()), withParams('a-2'));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ success: true, views: 8 });
-    expect(cols.articleViews.insertOne).toHaveBeenCalledOnce();
-    expect(articles.updateOne).toHaveBeenCalledOnce();
+    // Same response shape; `views` is today's count for the article.
+    expect(await res.json()).toMatchObject({ success: true, views: 8, counted: true });
+
+    const day = new Date().toISOString().slice(0, 10);
+    expect(rollup.findOneAndUpdate).toHaveBeenCalledOnce();
+    const [filter, update, options] = rollup.findOneAndUpdate.mock.calls[0];
+    expect(filter).toEqual({ _id: `a-2:${day}` });
+    expect(update).toMatchObject({ $inc: { views: 1 }, $setOnInsert: { articleId: 'a-2', day } });
+    expect(options).toMatchObject({ upsert: true, returnDocument: 'after' });
+
+    // The ~37 KB article document is neither written nor re-read, and there is
+    // no longer one document per view.
+    expect(articles.updateOne).not.toHaveBeenCalled();
+    expect(articles.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(articles.findOne).toHaveBeenCalledOnce();
+    expect(articles.findOne.mock.calls[0][1]).toMatchObject({ projection: { _id: 1 } });
+    expect(cols.articleViews.insertOne).not.toHaveBeenCalled();
   });
 
-  it('does not increment on a duplicate same-day view', async () => {
-    const articles = makeCollection({
-      findOne: vi
+  it('retries once when two first-views of the day race to create the rollup row', async () => {
+    const rollup = makeCollection({
+      findOneAndUpdate: vi
         .fn()
-        .mockResolvedValueOnce({ _id: 'a-2', viewsCount: 7 })
-        .mockResolvedValueOnce({ viewsCount: 7 }),
+        .mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 11000 }))
+        .mockResolvedValueOnce({ views: 2 }),
     });
     useDb({
-      articles,
-      articleViews: makeCollection({
-        insertOne: vi.fn().mockRejectedValue(Object.assign(new Error('dup'), { code: 11000 })),
-      }),
+      articles: makeCollection({ findOne: vi.fn().mockResolvedValue({ _id: 'a-2' }) }),
+      articleViewDaily: rollup,
     });
 
+    const res = await viewPost(makeRequest('/api/articles/a-2/view', nextIp()), withParams('a-2'));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true, views: 2 });
+    expect(rollup.findOneAndUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['Googlebot', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'],
+    ['a link unfurler', 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'],
+    ['a script', 'curl/8.5.0'],
+    ['a headless browser', 'Mozilla/5.0 HeadlessChrome/120.0.0.0 Safari/537.36'],
+    ['no user agent at all', null],
+  ])('does not count %s and never touches the database', async (_label, ua) => {
     const res = await viewPost(
-      makeRequest('/api/articles/a-2/view', nextIp(), 'mukoko_session=sess-2'),
+      makeRequest('/api/articles/a-2/view', nextIp(), undefined, 'POST', ua),
       withParams('a-2')
     );
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ success: true, views: 7 });
-    expect(articles.updateOne).not.toHaveBeenCalled();
+    expect(await res.json()).toMatchObject({ success: true, views: 0, counted: false });
+    expect(getDb).not.toHaveBeenCalled();
   });
 
   it('returns 404 when the article does not exist', async () => {

@@ -173,6 +173,15 @@ export default function ArticleDetailClient({
     if (article && articleId) {
       // Track view after short delay (avoid counting bounces)
       const viewTimer = setTimeout(() => {
+        // One view per article per tab: a reload or back-and-forth in the same
+        // tab is not a new reader. Best-effort — the server counts what it gets.
+        const seenKey = `mukoko:viewed:${articleId}`;
+        try {
+          if (sessionStorage.getItem(seenKey)) return;
+          sessionStorage.setItem(seenKey, '1');
+        } catch {
+          // Storage unavailable (private mode, quota): count it anyway.
+        }
         fetch(`/api/articles/${articleId}/view`, { method: 'POST' }).catch(() => {
           // Silent fail - view tracking is non-critical
         });
