@@ -9,6 +9,14 @@ export const MONGO_CLIENT_OPTIONS: MongoClientOptions = {
   serverSelectionTimeoutMS: 8000,
   connectTimeoutMS: 8000,
   socketTimeoutMS: 20000,
+  // Each Vercel function instance opens its own pool, and this app builds three
+  // clients from these options (news, identity, entity). The driver default of
+  // 100 connections per pool lets a traffic spike ask the shared cluster
+  // for far more connections than one page needs. A page makes a handful of
+  // reads, so 10 is headroom, and an idle connection is let go after a minute
+  // instead of pinning a server slot between invocations.
+  maxPoolSize: 10,
+  maxIdleTimeMS: 60_000,
 }
 
 /**
