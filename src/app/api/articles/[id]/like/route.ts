@@ -4,6 +4,7 @@ import {
   intentForMethod,
   prepareEngagementRequest,
 } from '@/lib/engagement-write'
+import { guardInteraction } from '@/lib/auth/interaction-guard'
 
 export const runtime = 'nodejs'
 
@@ -27,7 +28,7 @@ async function handle(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const prepared = await prepareEngagementRequest(request, params, 'like')
+    const prepared = await prepareEngagementRequest(request, params, 'like', guardInteraction)
     if (prepared instanceof NextResponse) return prepared
     const { db, articleId, subjectKey } = prepared
 

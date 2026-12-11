@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/mongodb/client'
 import { checkRateLimit, getRequestIp } from '@/lib/rate-limit'
 import { resolveEngagementSubject, claimSessionEngagement } from '@/lib/engagement'
-import { guardInteraction } from '@/lib/auth/interaction-guard'
+import type { InteractionGate } from '@/lib/auth/interaction-guard'
 
 // ── Like / save writes ───────────────────────────────────────────────────────
 //
@@ -93,11 +93,16 @@ export interface EngagementContext {
  * Returns the response to send instead when a check fails. `bucket` is the
  * rate-limit key prefix — `like` and `save` keep separate buckets, and
  * PUT/DELETE/POST on one endpoint share its bucket.
+ *
+ * `guard` is the interaction guard, passed in by the Route Handler itself so
+ * the server-side gate stays visible in each route (access.test.ts checks
+ * that every interaction route calls it).
  */
 export async function prepareEngagementRequest(
   request: NextRequest,
   params: Promise<{ id: string }>,
-  bucket: 'like' | 'save'
+  bucket: 'like' | 'save',
+  guard: () => Promise<InteractionGate>
 ): Promise<EngagementContext | NextResponse> {
   const ip = getRequestIp(request)
   if (!(await checkRateLimit(`${bucket}:${ip}`, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS))) {
@@ -111,7 +116,7 @@ export async function prepareEngagementRequest(
   // the one gate in the reader tier model enforced server-side, because it is
   // the one that can be: no crawler writes here and no page is made dynamic by
   // reading the session.
-  const gate = await guardInteraction()
+  const gate = await guard()
   if (!gate.allowed) return gate.denial!
 
   const { id: articleId } = await params
