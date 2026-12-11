@@ -121,6 +121,9 @@ export default function NewsBytesPage() {
 
   const handleLike = async (byteId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    // Read the state BEFORE the optimistic flip: the request says what the
+    // reader wants (PUT like / DELETE unlike), so a retry can never undo it.
+    const wasLiked = bytesState[byteId]?.isLiked ?? false;
 
     // Optimistic update
     setBytesState((prev) => {
@@ -137,7 +140,7 @@ export default function NewsBytesPage() {
 
     // Call API
     try {
-      const res = await fetch(`/api/articles/${byteId}/like`, { method: 'POST' });
+      const res = await fetch(`/api/articles/${byteId}/like`, { method: wasLiked ? 'DELETE' : 'PUT' });
       // A 401 is the account gate, not an error — and it has to be handled
       // here rather than ignored. The response used to be discarded entirely,
       // so a denied write left the optimistic state on screen: the control
@@ -166,6 +169,7 @@ export default function NewsBytesPage() {
 
   const handleSave = async (byteId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const wasSaved = bytesState[byteId]?.isSaved ?? false;
 
     // Optimistic update
     setBytesState((prev) => {
@@ -181,7 +185,7 @@ export default function NewsBytesPage() {
 
     // Call API
     try {
-      const res = await fetch(`/api/articles/${byteId}/save`, { method: 'POST' });
+      const res = await fetch(`/api/articles/${byteId}/save`, { method: wasSaved ? 'DELETE' : 'PUT' });
       // A 401 is the account gate, not an error — and it has to be handled
       // here rather than ignored. The response used to be discarded entirely,
       // so a denied write left the optimistic state on screen: the control

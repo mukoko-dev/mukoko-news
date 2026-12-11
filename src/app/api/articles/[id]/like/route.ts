@@ -1,118 +1,84 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getDb } from '@/lib/mongodb/client'
-import { checkRateLimit, getRequestIp } from '@/lib/rate-limit'
-import { resolveEngagementSubject, claimSessionEngagement } from '@/lib/engagement'
-import { guardInteraction } from '@/lib/auth/interaction-guard'
-import { randomUUID } from 'crypto'
+import {
+  applyEngagement,
+  intentForMethod,
+  prepareEngagementRequest,
+} from '@/lib/engagement-write'
 
 export const runtime = 'nodejs'
 
-const RATE_LIMIT_MAX = 10
-const RATE_LIMIT_WINDOW_MS = 60_000
-
-// Unique {articleId, sessionId} index prevents double-likes. The subject key is
-// the signed-in user (`user:<id>`, follows the account across devices) or the
-// anonymous mukoko_session cookie — see src/lib/engagement.ts.
-export async function POST(
+/**
+ * PUT likes, DELETE unlikes — both safe to retry. POST is the old toggle, kept
+ * for one release so cached client bundles keep working; see
+ * `EngagementIntent` in `@/lib/engagement-write`.
+ *
+ * The unique {articleId, sessionId} index is what makes a like a set member
+ * rather than an event. The subject key is the signed-in user (`user:<id>`,
+ * follows the account across devices) — see src/lib/engagement.ts.
+ *
+ * `likesCount` on the article moves by exactly one, and only when a row was
+ * actually inserted or removed. It used to be recounted with
+ * `countDocuments({articleId})` on every tap: a read that grows with the
+ * article's popularity, run on the one article everybody is tapping. A retry
+ * that changes nothing now writes nothing to the article.
+ */
+async function handle(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ip = getRequestIp(request)
-  if (!(await checkRateLimit(`like:${ip}`, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS))) {
-    return NextResponse.json(
-      { error: 'Too many requests' },
-      { status: 429, headers: { 'Retry-After': String(RATE_LIMIT_WINDOW_MS / 1000) } }
-    )
-  }
-
-  // Interactions are account-only (see @/lib/auth/interaction-guard). This is
-  // the one gate in the reader tier model enforced server-side, because it is
-  // the one that can be: no crawler POSTs here and no page is made dynamic by
-  // reading the session.
-  const gate = await guardInteraction()
-  if (!gate.allowed) return gate.denial!
-
   try {
-    const { id: articleId } = await params
-    if (typeof articleId !== 'string' || articleId.length === 0 || articleId.length > 128) {
-      return NextResponse.json(
-        { success: false, message: 'Invalid article id' },
-        { status: 400 }
-      )
-    }
-    const cookieSessionId = request.cookies.get('mukoko_session')?.value
-    const subject = await resolveEngagementSubject(cookieSessionId)
-    // The guard above established a session, so the subject MUST be the user
-    // key. If it is not, the two reads disagreed — and the old fallback here
-    // (`subject.key ?? randomUUID()`) would store the interaction under a key
-    // nobody can ever query again: an orphan row that reads as a successful
-    // like to the reader and is invisible to every surface afterwards. A
-    // failure the reader can see and retry beats a silent write to nowhere.
-    if (!subject.isUser || !subject.key) {
-      console.error('[/api/articles/[id]/like] guard passed but no user subject; refusing to write an orphan row')
-      return NextResponse.json(
-        { success: false, requiresAuth: true, message: 'Sign in to like and save articles' },
-        { status: 401 }
-      )
-    }
-    const sessionId = subject.key
+    const prepared = await prepareEngagementRequest(request, params, 'like')
+    if (prepared instanceof NextResponse) return prepared
+    const { db, articleId, subjectKey } = prepared
 
-    const db = await getDb()
+    const articles = db.collection('articles')
 
-    // First signed-in interaction after anonymous use: claim cookie history.
-    if (subject.isUser && cookieSessionId) {
-      await claimSessionEngagement(db, cookieSessionId, sessionId)
-    }
-
-    // Validate article exists
-    const article = await db.collection('articles').findOne(
+    // Existence, plus the current count for a no-op answer. A primary-key read.
+    const article = await articles.findOne(
       { _id: articleId as unknown as never },
-      { projection: { _id: 1 } }
+      { projection: { _id: 1, likesCount: 1 } }
     )
     if (!article) {
       return NextResponse.json({ success: false, message: 'Article not found' }, { status: 404 })
     }
 
-    const likesCol = db.collection('articleLikes')
-    let liked: boolean
-
-    try {
-      // Unique index on {articleId, sessionId} makes this fail if already liked
-      await likesCol.insertOne({
-        _id: randomUUID() as unknown as never,
-        articleId,
-        sessionId,
-        createdAt: new Date(),
-      })
-      liked = true
-    } catch (e: unknown) {
-      if ((e as { code?: number }).code === 11000) {
-        // Duplicate — toggle off
-        await likesCol.deleteOne({ articleId, sessionId })
-        liked = false
-      } else {
-        throw e
-      }
-    }
-
-    // Count from DB rather than using a raceable $inc
-    const likesCount = await likesCol.countDocuments({ articleId })
-    await db.collection('articles').updateOne(
-      { _id: articleId as unknown as never },
-      { $set: { likesCount, updatedAt: new Date() } }
+    const outcome = await applyEngagement(
+      db.collection('articleLikes'),
+      articleId,
+      subjectKey,
+      intentForMethod(request.method)
     )
 
-    const response = NextResponse.json({
+    let likesCount = Number((article as { likesCount?: unknown }).likesCount) || 0
+    if (outcome.changed) {
+      const delta = outcome.active ? 1 : -1
+      const updated = await articles.findOneAndUpdate(
+        // Never below zero: an article whose counter predates this change may
+        // hold a stale value, and a negative count is worse than a low one.
+        outcome.active
+          ? { _id: articleId as unknown as never }
+          : { _id: articleId as unknown as never, likesCount: { $gt: 0 } },
+        { $inc: { likesCount: delta } },
+        { returnDocument: 'after', projection: { likesCount: 1 } }
+      )
+      likesCount = updated
+        ? Number((updated as { likesCount?: unknown }).likesCount) || 0
+        : Math.max(0, likesCount + delta)
+    }
+
+    return NextResponse.json({
       success: true,
-      liked,
-      message: liked ? 'Article liked' : 'Like removed',
+      liked: outcome.active,
+      message: outcome.active ? 'Article liked' : 'Like removed',
       count: likesCount,
     })
-
-
-    return response
   } catch (error) {
     console.error('[/api/articles/[id]/like]', error)
     return NextResponse.json({ success: false, liked: false, message: 'Failed' }, { status: 500 })
   }
 }
+
+export const PUT = handle
+export const DELETE = handle
+/** @deprecated Toggle. Use PUT to like and DELETE to unlike. */
+export const POST = handle

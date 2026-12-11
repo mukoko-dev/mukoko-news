@@ -119,17 +119,22 @@ export default function ArticleDetailClient({
     setLikesCount(wasLiked ? likesCount - 1 : likesCount + 1);
 
     try {
-      const res = await fetch(`/api/articles/${articleId}/like`, { method: 'POST' });
+      // PUT likes, DELETE unlikes: says what the reader wants, so a retried or
+      // doubled request can never flip it back.
+      const res = await fetch(`/api/articles/${articleId}/like`, { method: wasLiked ? 'DELETE' : 'PUT' });
       if (res.status === 401) {
         setIsLiked(wasLiked);
         setLikesCount(wasLiked ? likesCount : likesCount - 1);
         requireAccount();
         return;
       }
-      const result = await res.json() as { liked: boolean };
+      const result = await res.json() as { liked: boolean; count?: number };
       // Sync with server state if different
       if (result.liked !== !wasLiked) {
         setIsLiked(result.liked);
+      }
+      if (typeof result.count === 'number') {
+        setLikesCount(result.count);
       }
     } catch (err) {
       // Revert on error
@@ -145,7 +150,7 @@ export default function ArticleDetailClient({
     setIsSaved(!wasSaved);
 
     try {
-      const res = await fetch(`/api/articles/${articleId}/save`, { method: 'POST' });
+      const res = await fetch(`/api/articles/${articleId}/save`, { method: wasSaved ? 'DELETE' : 'PUT' });
       if (res.status === 401) {
         setIsSaved(wasSaved);
         requireAccount();
