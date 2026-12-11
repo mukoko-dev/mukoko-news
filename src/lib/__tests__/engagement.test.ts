@@ -5,6 +5,7 @@ import {
   claimSessionEngagement,
   userEngagementKey,
   USER_KEY_PREFIX,
+  CLAIM_BATCH_SIZE,
 } from '../engagement'
 
 const { mockWithAuth } = vi.hoisted(() => ({ mockWithAuth: vi.fn() }))
@@ -48,18 +49,37 @@ describe('resolveEngagementSubject', () => {
   })
 })
 
-/** Minimal fake of the two collection surfaces claimSessionEngagement touches. */
-function fakeDb(ownedByCollection: Record<string, string[]>) {
-  const calls: Record<string, { updateMany: unknown[]; deleteMany: unknown[] }> = {}
+/**
+ * Minimal fake of the collection surface claimSessionEngagement touches.
+ * `cookieRows` are the legacy cookie-keyed rows per collection; `owned` the
+ * article ids the user already holds under their own key.
+ */
+function fakeDb(
+  cookieRows: Record<string, Array<{ _id: string; articleId: string }>>,
+  owned: Record<string, string[]> = {}
+) {
+  const calls: Record<
+    string,
+    { find: Array<{ filter: unknown; limit?: number }>; updateMany: unknown[]; deleteMany: unknown[] }
+  > = {}
   const db = {
     collection: (name: string) => {
-      calls[name] ??= { updateMany: [], deleteMany: [] }
+      calls[name] ??= { find: [], updateMany: [], deleteMany: [] }
       return {
-        find: () => ({
-          map: () => ({
-            toArray: async () => ownedByCollection[name] ?? [],
-          }),
-        }),
+        find: (filter: { sessionId: string; articleId?: { $in: string[] } }) => {
+          const record: { filter: unknown; limit?: number } = { filter }
+          calls[name].find.push(record)
+          const cursor = {
+            limit: (n: number) => ((record.limit = n), cursor),
+            toArray: async () =>
+              filter.articleId
+                ? (owned[name] ?? [])
+                    .filter((id) => filter.articleId!.$in.includes(id))
+                    .map((articleId) => ({ articleId }))
+                : (cookieRows[name] ?? []),
+          }
+          return cursor
+        },
         updateMany: async (filter: unknown, update: unknown) => {
           calls[name].updateMany.push([filter, update])
           return { modifiedCount: 0 }
@@ -75,30 +95,51 @@ function fakeDb(ownedByCollection: Record<string, string[]>) {
 }
 
 describe('claimSessionEngagement', () => {
-  it('re-keys cookie docs to the user key and cleans up leftovers in both collections', async () => {
+  it('re-keys a bounded batch of cookie rows to the user key, by _id', async () => {
+    const rows = [
+      { _id: 'r1', articleId: 'a1' },
+      { _id: 'r2', articleId: 'a2' },
+    ]
+    const { db, calls } = fakeDb({ articleSaves: rows, articleLikes: rows })
+    await claimSessionEngagement(db, 'cookie-abc', 'user:user_123')
+
+    for (const name of ['articleSaves', 'articleLikes']) {
+      expect(calls[name].find[0]).toEqual({ filter: { sessionId: 'cookie-abc' }, limit: CLAIM_BATCH_SIZE })
+      expect(calls[name].updateMany).toEqual([
+        [{ _id: { $in: ['r1', 'r2'] } }, { $set: { sessionId: 'user:user_123' } }],
+      ])
+      expect(calls[name].deleteMany).toEqual([])
+    }
+  })
+
+  it('drops cookie rows for articles the user already holds (user doc wins)', async () => {
+    const { db, calls } = fakeDb(
+      { articleSaves: [{ _id: 'r1', articleId: 'a1' }, { _id: 'r2', articleId: 'a2' }] },
+      { articleSaves: ['a1'] }
+    )
+    await claimSessionEngagement(db, 'cookie-abc', 'user:user_123')
+
+    // The ownership check is scoped to the batch's articles, not the user's
+    // whole history — that read used to grow with every save they made.
+    expect(calls['articleSaves'].find[1].filter).toEqual({
+      sessionId: 'user:user_123',
+      articleId: { $in: ['a1', 'a2'] },
+    })
+    expect(calls['articleSaves'].updateMany).toEqual([
+      [{ _id: { $in: ['r2'] } }, { $set: { sessionId: 'user:user_123' } }],
+    ])
+    expect(calls['articleSaves'].deleteMany).toEqual([{ _id: { $in: ['r1'] } }])
+  })
+
+  it('costs one bounded read per collection when there is nothing to claim', async () => {
     const { db, calls } = fakeDb({})
     await claimSessionEngagement(db, 'cookie-abc', 'user:user_123')
 
     for (const name of ['articleSaves', 'articleLikes']) {
-      expect(calls[name].updateMany).toEqual([
-        [{ sessionId: 'cookie-abc' }, { $set: { sessionId: 'user:user_123' } }],
-      ])
-      expect(calls[name].deleteMany).toEqual([{ sessionId: 'cookie-abc' }])
+      expect(calls[name].find).toHaveLength(1)
+      expect(calls[name].updateMany).toEqual([])
+      expect(calls[name].deleteMany).toEqual([])
     }
-  })
-
-  it('excludes articles the user already owns from the re-key (user doc wins)', async () => {
-    const { db, calls } = fakeDb({ articleSaves: ['a1', 'a2'] })
-    await claimSessionEngagement(db, 'cookie-abc', 'user:user_123')
-
-    expect(calls['articleSaves'].updateMany).toEqual([
-      [
-        { sessionId: 'cookie-abc', articleId: { $nin: ['a1', 'a2'] } },
-        { $set: { sessionId: 'user:user_123' } },
-      ],
-    ])
-    // Overlapping cookie docs still get dropped.
-    expect(calls['articleSaves'].deleteMany).toEqual([{ sessionId: 'cookie-abc' }])
   })
 
   it('no-ops when the cookie key is empty or already the user key', async () => {

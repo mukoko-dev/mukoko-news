@@ -407,25 +407,26 @@ export const api = {
   // USER ENGAGEMENT - Likes, Saves, Views
   // =====================================================
 
-  // Like/Unlike an article
-  likeArticle: (articleId: string) => {
+  // Like (PUT) or unlike (DELETE) an article. Set semantics: safe to retry.
+  likeArticle: (articleId: string, liked = true) => {
     return fetchAPI<{
       success: boolean;
       liked: boolean;
       message: string;
+      count?: number;
     }>(`/api/articles/${articleId}/like`, {
-      method: 'POST',
+      method: liked ? 'PUT' : 'DELETE',
     });
   },
 
-  // Save/Unsave (bookmark) an article
-  saveArticle: (articleId: string) => {
+  // Save (PUT) or unsave (DELETE) a bookmark. Set semantics: safe to retry.
+  saveArticle: (articleId: string, saved = true) => {
     return fetchAPI<{
       success: boolean;
       saved: boolean;
       message: string;
     }>(`/api/articles/${articleId}/save`, {
-      method: 'POST',
+      method: saved ? 'PUT' : 'DELETE',
     });
   },
 

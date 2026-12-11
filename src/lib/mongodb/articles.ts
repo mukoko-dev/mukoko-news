@@ -931,14 +931,71 @@ export async function getArticlesByIds(ids: string[]): Promise<Article[]> {
   return ids.map(id => articleMap.get(id)).filter(Boolean) as Article[]
 }
 
-export async function getSavedArticles(sessionId: string): Promise<{ articles: Article[] }> {
+/** Most saved cards one page returns. */
+export const SAVED_PAGE_MAX = 50
+
+/** Keyset cursor over a reader's saves: the save time and row id of the last one returned. */
+export function encodeSavedCursor(createdAt: Date, id: string): string {
+  return Buffer.from(`${createdAt.toISOString()}|${id}`, 'utf8').toString('base64url')
+}
+
+export function decodeSavedCursor(raw: string | undefined | null): { at: Date; id: string } | null {
+  if (!raw || typeof raw !== 'string' || raw.length > 512) return null
+  try {
+    const [iso, ...rest] = Buffer.from(raw, 'base64url').toString('utf8').split('|')
+    const id = rest.join('|')
+    const at = new Date(iso)
+    if (!iso || !id || Number.isNaN(at.getTime())) return null
+    return { at, id }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * One page of a reader's saves, newest first, as list cards.
+ *
+ * Paged by a keyset cursor on `(createdAt, _id)`, so page 40 costs what page 1
+ * does. It used to read every save the reader had ever made and then `$in`
+ * all of them against `articles` in one go — a read that grows with the
+ * reader's history and ends in an unbounded `$in`.
+ */
+export async function getSavedArticles(
+  sessionId: string,
+  opts: { cursor?: string | null; limit?: number } = {}
+): Promise<{ articles: Article[]; nextCursor: string | null }> {
+  const limit = clampInt(opts.limit ?? SAVED_PAGE_MAX, 1, SAVED_PAGE_MAX, SAVED_PAGE_MAX)
+  const after = decodeSavedCursor(opts.cursor)
   const db = await getDb()
   const saves = await db.collection('articleSaves')
-    .find({ sessionId })
-    .sort({ createdAt: -1 })
+    .find(
+      after
+        ? {
+            sessionId,
+            $or: [
+              { createdAt: { $lt: after.at } },
+              { createdAt: after.at, _id: { $lt: after.id as unknown as never } },
+            ],
+          }
+        : { sessionId },
+      { projection: { _id: 1, articleId: 1, createdAt: 1 } }
+    )
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
 
-  return { articles: await getArticlesByIds(saves.map(s => s.articleId as string)) }
+  const page = saves.slice(0, limit)
+  const last = page[page.length - 1]
+  const nextCursor =
+    saves.length > limit && last?.createdAt instanceof Date
+      ? encodeSavedCursor(last.createdAt, String(last._id))
+      : null
+
+  // A duplicate save row (written before the unique index existed) must not
+  // render the same card twice.
+  const ids = [...new Set(page.map(s => s.articleId as string))]
+  return { articles: await getArticlesByIds(ids), nextCursor }
 }
 
 // ── Documents from the Nyuchi API ────────────────────────────────────────────
