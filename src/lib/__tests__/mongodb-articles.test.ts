@@ -22,6 +22,9 @@ import {
   searchArticles,
   getSavedArticles,
   getTopicTimeline,
+  encodeSavedCursor,
+  decodeSavedCursor,
+  SAVED_PAGE_MAX,
 } from '../mongodb/articles';
 import { getDb } from '../mongodb/client';
 import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
@@ -773,7 +776,7 @@ describe('getSavedArticles', () => {
     const articles = collectionStub();
     useDb({ articles, articleSaves: collectionStub({ find: [[]] }) });
 
-    expect(await getSavedArticles('user:1')).toEqual({ articles: [] });
+    expect(await getSavedArticles('user:1')).toEqual({ articles: [], nextCursor: null });
     expect(articles.find).not.toHaveBeenCalled();
   });
 
@@ -789,7 +792,74 @@ describe('getSavedArticles', () => {
     const result = await getSavedArticles('user:1');
 
     expect(result.articles.map((a) => a.id)).toEqual(['b', 'a']);
-    expect(saves.findCalls[0].sort).toEqual({ createdAt: -1 });
+    // `_id` breaks ties between saves made in the same millisecond, so the
+    // keyset cursor below never skips or repeats one.
+    expect(saves.findCalls[0].sort).toEqual({ createdAt: -1, _id: -1 });
+  });
+
+  it('reads one bounded page and hands back a cursor when there is more', async () => {
+    // It used to read every save the reader ever made, then `$in` all of them.
+    const at = new Date('2026-12-01T10:00:00.000Z');
+    const rows = Array.from({ length: SAVED_PAGE_MAX + 1 }, (_, i) => ({
+      _id: `s${i}`,
+      articleId: `a${i}`,
+      createdAt: at,
+    }));
+    const saves = collectionStub({ find: [rows] });
+    useDb({ articleSaves: saves, articles: collectionStub({ find: [[]] }) });
+
+    const result = await getSavedArticles('user:1');
+
+    expect(saves.findCalls[0].limit).toBe(SAVED_PAGE_MAX + 1);
+    expect(saves.findCalls[0].maxTimeMS).toBe(15000);
+    expect(saves.findCalls[0].projection).toEqual({ _id: 1, articleId: 1, createdAt: 1 });
+    const last = rows[SAVED_PAGE_MAX - 1];
+    expect(result.nextCursor).toBe(encodeSavedCursor(last.createdAt, last._id));
+  });
+
+  it('continues strictly after the cursor position', async () => {
+    const at = new Date('2026-12-01T10:00:00.000Z');
+    const saves = collectionStub({ find: [[]] });
+    useDb({ articleSaves: saves });
+
+    const result = await getSavedArticles('user:1', { cursor: encodeSavedCursor(at, 's9') });
+
+    expect(saves.findCalls[0].filter).toEqual({
+      sessionId: 'user:1',
+      $or: [{ createdAt: { $lt: at } }, { createdAt: at, _id: { $lt: 's9' } }],
+    });
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it('caps the page size at the maximum whatever the caller asks for', async () => {
+    const saves = collectionStub({ find: [[]] });
+    useDb({ articleSaves: saves });
+
+    await getSavedArticles('user:1', { limit: 10_000 });
+
+    expect(saves.findCalls[0].limit).toBe(SAVED_PAGE_MAX + 1);
+  });
+
+  it('ignores a malformed cursor and reads the first page', async () => {
+    expect(decodeSavedCursor('not-a-cursor')).toBeNull();
+    expect(decodeSavedCursor('x'.repeat(600))).toBeNull();
+    const saves = collectionStub({ find: [[]] });
+    useDb({ articleSaves: saves });
+
+    await getSavedArticles('user:1', { cursor: 'not-a-cursor' });
+
+    expect(saves.findCalls[0].filter).toEqual({ sessionId: 'user:1' });
+  });
+
+  it('renders a duplicated save row once', async () => {
+    const saves = collectionStub({ find: [[{ articleId: 'a' }, { articleId: 'a' }]] });
+    const articles = collectionStub({ find: [[articleDoc({ _id: 'a' })]] });
+    useDb({ articles, articleSaves: saves, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    const result = await getSavedArticles('user:1');
+
+    expect(result.articles.map((a) => a.id)).toEqual(['a']);
+    expect(articles.findCalls[0].filter).toEqual({ _id: { $in: ['a'] } });
   });
 
   it('drops a save whose article has since been deleted rather than emitting a hole', async () => {

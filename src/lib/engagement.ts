@@ -47,10 +47,25 @@ export async function resolveEngagementSubject(
 const CLAIMABLE_COLLECTIONS = ['articleSaves', 'articleLikes'] as const
 
 /**
+ * Most cookie-keyed rows one claim pass moves per collection. The claim runs on
+ * a signed-in reader's like/save, so it has to cost the same for a reader with
+ * three anonymous saves as for one with thirty thousand: whatever is left over
+ * moves on the next interaction.
+ */
+export const CLAIM_BATCH_SIZE = 100
+
+/**
  * Claim anonymous cookie-keyed engagement for the signed-in user: re-key
- * non-conflicting docs to the user key, then drop whatever remains under the
- * cookie key (overlaps where the user already saved/liked the same article —
- * the user doc wins). Idempotent and best-effort: a partial failure converges
+ * non-conflicting docs to the user key, then drop the overlaps (articles the
+ * user already saved/liked under their own key — the user doc wins).
+ *
+ * Bounded: one indexed read of at most `CLAIM_BATCH_SIZE` cookie rows per
+ * collection, and when there are none (the common case — likes and saves are
+ * account-only now, so cookie rows are legacy) that read is the whole cost.
+ * It used to read every row the USER owned on every like, which grows with the
+ * reader's history and was paid on each tap.
+ *
+ * Idempotent and best-effort: a partial failure or a batch cut short converges
  * on the next signed-in interaction, and errors never propagate to the caller.
  */
 export async function claimSessionEngagement(
@@ -62,18 +77,33 @@ export async function claimSessionEngagement(
   for (const name of CLAIMABLE_COLLECTIONS) {
     try {
       const col = db.collection(name)
-      const owned = await col
-        .find({ sessionId: userKey }, { projection: { articleId: 1 } })
-        .map((d) => d.articleId as string)
+      const batch = await col
+        .find({ sessionId: cookieSessionId }, { projection: { _id: 1, articleId: 1 } })
+        .limit(CLAIM_BATCH_SIZE)
         .toArray()
-      await col.updateMany(
-        {
-          sessionId: cookieSessionId,
-          ...(owned.length > 0 ? { articleId: { $nin: owned } } : {}),
-        },
-        { $set: { sessionId: userKey } }
+      if (batch.length === 0) continue
+
+      const articleIds = [...new Set(batch.map((d) => d.articleId as string))]
+      const owned = new Set(
+        (
+          await col
+            .find(
+              { sessionId: userKey, articleId: { $in: articleIds } },
+              { projection: { articleId: 1 } }
+            )
+            .limit(articleIds.length)
+            .toArray()
+        ).map((d) => d.articleId as string)
       )
-      await col.deleteMany({ sessionId: cookieSessionId })
+
+      const rekey = batch.filter((d) => !owned.has(d.articleId as string)).map((d) => d._id)
+      const overlap = batch.filter((d) => owned.has(d.articleId as string)).map((d) => d._id)
+      if (rekey.length > 0) {
+        await col.updateMany({ _id: { $in: rekey } }, { $set: { sessionId: userKey } })
+      }
+      if (overlap.length > 0) {
+        await col.deleteMany({ _id: { $in: overlap } })
+      }
     } catch (err) {
       console.error(`[ENGAGEMENT] claiming ${name} for user failed`, err)
     }

@@ -14,6 +14,9 @@ function SavedContent() {
   const [savedArticles, setSavedArticles] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Saves come a page at a time (newest first); null once the list is exhausted.
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const loadSavedArticles = useCallback(async () => {
     setLoading(true);
@@ -22,14 +25,33 @@ function SavedContent() {
     try {
       const data = await getSavedArticlesAction();
       setSavedArticles(data.articles || []);
+      setNextCursor(data.nextCursor ?? null);
     } catch (err) {
       console.error("Failed to load saved articles:", err);
       setError("Failed to load saved articles");
       setSavedArticles([]);
+      setNextCursor(null);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor) return;
+    setLoadingMore(true);
+    try {
+      const data = await getSavedArticlesAction(nextCursor);
+      setSavedArticles((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        return [...prev, ...(data.articles || []).filter((a) => !seen.has(a.id))];
+      });
+      setNextCursor(data.nextCursor ?? null);
+    } catch (err) {
+      console.error("Failed to load more saved articles:", err);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [nextCursor]);
 
   useEffect(() => {
     loadSavedArticles();
@@ -70,11 +92,26 @@ function SavedContent() {
       )}
 
       {savedArticles.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {savedArticles.map((article, index) => (
-            <ArticleCard key={article.id} article={article} index={index} />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {savedArticles.map((article, index) => (
+              <ArticleCard key={article.id} article={article} index={index} />
+            ))}
+          </div>
+          {nextCursor && (
+            <div className="mt-8 flex justify-center">
+              <button
+                type="button"
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="inline-flex items-center gap-2 px-6 py-3 border border-outline rounded-xl font-medium hover:bg-surface transition-colors disabled:opacity-60"
+              >
+                {loadingMore && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                Load more
+              </button>
+            </div>
+          )}
+        </>
       ) : (
         <div className="text-center py-20">
           <div className="w-20 h-20 bg-surface rounded-full flex items-center justify-center mx-auto mb-6">

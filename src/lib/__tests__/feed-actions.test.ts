@@ -269,14 +269,14 @@ describe('trending actions input validation', () => {
 describe('getSavedArticlesAction input validation', () => {
   it('returns empty when there is no session cookie', async () => {
     const result = await getSavedArticlesAction();
-    expect(result).toEqual({ articles: [] });
+    expect(result).toEqual({ articles: [], nextCursor: null });
     expect(getSavedArticles).not.toHaveBeenCalled();
   });
 
   it('rejects an absurd session id without touching the DB', async () => {
     mockCookieGet.mockReturnValue({ value: 'x'.repeat(4096) });
     const result = await getSavedArticlesAction();
-    expect(result).toEqual({ articles: [] });
+    expect(result).toEqual({ articles: [], nextCursor: null });
     expect(getSavedArticles).not.toHaveBeenCalled();
   });
 
@@ -299,6 +299,12 @@ describe('getSavedArticlesAction input validation', () => {
     await getSavedArticlesAction();
     expect(mockClaim).not.toHaveBeenCalled();
     expect(getSavedArticles).toHaveBeenCalledWith('user:user_123');
+  });
+
+  it('forwards the next-page cursor', async () => {
+    mockResolveSubject.mockResolvedValue({ key: 'user:user_123', isUser: true });
+    await getSavedArticlesAction('cursor-abc');
+    expect(getSavedArticles).toHaveBeenCalledWith('user:user_123', { cursor: 'cursor-abc' });
   });
 });
 

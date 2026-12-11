@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **MongoDB connection pools are capped at 10 per client** (#324), with idle connections closed after a minute. Each Vercel function instance builds three clients, and the driver default of 100 per pool let a spike ask the shared cluster for far more connections than a page needs.
+- **Likes and saves are safe to retry.** `PUT /api/articles/[id]/like` and `/save` like and save, `DELETE` removes, and sending either twice is the same as sending it once, so a retried or doubled tap can no longer flip the reader's choice back. `POST` keeps the old toggle for one release, for client bundles cached before this change. The article page, NewsBytes and `api.likeArticle` / `api.saveArticle` send PUT or DELETE.
+- **A like no longer recounts the article's likes.** `likesCount` moves by one with `$inc`, only when a row was actually inserted or removed, instead of `countDocuments({articleId})` plus `$set` on every tap. A like no longer bumps the article's `updatedAt`.
+- **Saves no longer read before they write.** The unique `{articleId, sessionId}` index decides whether a save is new; an E11000 means "already saved".
+- **The saved list is paged.** `getSavedArticles` reads at most 50 saves per page on a `(createdAt, _id)` keyset cursor and returns `nextCursor`; `/saved` has a Load more button. It used to read every save the reader had made and `$in` all of them.
+- **Claiming legacy cookie likes/saves is bounded** to 100 rows per collection per interaction, and costs one indexed read when there is nothing to claim. It used to read every row the user owned on every like and save.
+
+### Added
+
+- `scripts/ensure-engagement-indexes.mjs`: reports, and with `--apply` creates, the unique `{articleId, sessionId}` indexes on `articleLikes` and `articleSaves` and the `sessionId`-prefixed indexes the saved list and the claim read by. It is not run by any build or CI job; duplicates must be removed first, and running it on the live cluster needs owner sign-off.
 
 ## [4.84.0] - 2026-11-28
 

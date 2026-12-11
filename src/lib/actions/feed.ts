@@ -330,10 +330,14 @@ export async function getTrendingAuthorsAction(limit = 5) {
   })
 }
 
-export async function getSavedArticlesAction() {
+export async function getSavedArticlesAction(cursor?: string | null) {
   const cookieStore = await cookies()
   const sessionId = cookieStore.get('mukoko_session')?.value
   const safeSessionId = parseOrDefault(idSchema, sessionId, null)
+  // Opaque keyset position from the previous page; a malformed one reads page 1.
+  const safeCursor = typeof cursor === 'string' && cursor.length <= 512 ? cursor : null
+  const read = (key: string) =>
+    safeCursor ? getSavedArticles(key, { cursor: safeCursor }) : getSavedArticles(key)
 
   // Signed-in users read by their stable user key (saves follow the account);
   // any anonymous cookie history is claimed for the user on the way through.
@@ -342,11 +346,11 @@ export async function getSavedArticlesAction() {
     if (safeSessionId) {
       await claimSessionEngagement(await getDb(), safeSessionId, subject.key)
     }
-    return getSavedArticles(subject.key)
+    return read(subject.key)
   }
 
-  if (!safeSessionId) return { articles: [] as Article[] }
-  return getSavedArticles(safeSessionId)
+  if (!safeSessionId) return { articles: [] as Article[], nextCursor: null }
+  return read(safeSessionId)
 }
 
 /** Topic slugs are enrichment-generated: lowercase words joined by hyphens. */
