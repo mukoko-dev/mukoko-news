@@ -80,7 +80,7 @@ export default async function TopicPage({ params }: TopicPageProps) {
   const { slug } = await params
   const decoded = decodeSlug(slug)
   if (decoded === null) notFound()
-  const { topic, articles, total, ok } = await loadTopic(decoded)
+  const { topic, articles, total, ok, capped } = await loadTopic(decoded)
   const title = topicTitle(topic || decoded)
 
   return (
@@ -100,7 +100,7 @@ export default async function TopicPage({ params }: TopicPageProps) {
         <h1 className="font-serif text-3xl sm:text-4xl font-bold text-foreground">{title}</h1>
         {total > 0 && (
           <p className="mt-2 text-sm text-text-secondary">
-            {total} {total === 1 ? 'report' : 'reports'} in the last 30 days
+            {total}{capped ? '+' : ''} {total === 1 && !capped ? 'report' : 'reports'} in the last 30 days
           </p>
         )}
       </header>

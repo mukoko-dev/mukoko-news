@@ -60,6 +60,30 @@ describe('getBylineDirectory', () => {
     });
   });
 
+  it('names its covering index, so the planner does not race six candidates', async () => {
+    // The planner picks this index anyway, but only after a trial of six plans,
+    // and under load the trial ran into maxTimeMS (explain, 2026-12-11).
+    stub([]);
+    await getBylineDirectory();
+    expect(articles.aggregateCalls[0].options).toMatchObject({
+      hint: 'authorName_1_datePublished_-1_covering',
+    });
+  });
+
+  it('reads unhinted rather than failing when that index has been dropped', async () => {
+    articles = collectionStub({
+      aggregate: [new Error('hint provided does not correspond to an existing index'), []],
+    });
+    mockGetDb.mockResolvedValue(dbStub({ articles }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await getBylineDirectory();
+
+    expect(result.ok).toBe(true);
+    expect(articles.aggregateCalls).toHaveLength(2);
+    expect((articles.aggregateCalls[1].options as { hint?: string }).hint).toBeUndefined();
+  });
+
   it('windows the read on the documented number of days', async () => {
     stub([]);
     const before = Date.now();
