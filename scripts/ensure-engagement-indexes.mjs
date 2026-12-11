@@ -9,6 +9,8 @@
 //     (E11000) on insert as "already liked/saved". That is only true when the
 //     UNIQUE {articleId, sessionId} index exists. Without it a repeated PUT
 //     inserts a second row instead of being a no-op.
+//   - The publisher dashboard (news gateway) sums articleViewDaily.views by
+//     articleId, so the rollup needs articleId as an index prefix.
 //   - The saved list pages by (sessionId, createdAt, _id), and the bounded
 //     claim of legacy cookie rows reads by sessionId. Both need sessionId as
 //     an index prefix, which {articleId, sessionId} is not.
@@ -53,6 +55,13 @@ const PLAN = [
     collection: "articleSaves",
     key: { sessionId: 1, createdAt: -1, _id: -1 },
     options: { name: "sessionId_createdAt_id" },
+  },
+  {
+    // The daily view rollup the view route writes. The news gateway's
+    // publisher dashboard sums it by articleId for an org's articles.
+    collection: "articleViewDaily",
+    key: { articleId: 1 },
+    options: { name: "articleId_1" },
   },
 ];
 

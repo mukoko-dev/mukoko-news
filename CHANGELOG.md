@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `scripts/ensure-engagement-indexes.mjs` also ensures `articleViewDaily {articleId: 1}` (`articleId_1`), which the publisher dashboard sums by. The index was built on the live cluster on 2026-12-11, so a run reports it present. Refs #329.
 - `scripts/ensure-engagement-indexes.mjs`: reports, and with `--apply` creates, the unique `{articleId, sessionId}` indexes on `articleLikes` and `articleSaves` and the `sessionId`-prefixed indexes the saved list and the claim read by. It is not run by any build or CI job; duplicates must be removed first, and running it on the live cluster needs owner sign-off.
 
 ## [4.84.0] - 2026-11-28
