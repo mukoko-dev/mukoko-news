@@ -37,13 +37,14 @@ vi.mock("@/lib/actions/feed", () => ({
       today_articles: 0,
     },
   })),
-  searchArticlesAction: vi.fn(async () => [
-    { id: "a-1", title: "A matching story" },
-  ]),
+  searchArticlesWithStatusAction: vi.fn(async () => ({
+    articles: [{ id: "a-1", title: "A matching story" }],
+    busy: false,
+  })),
 }));
 
-import { searchArticlesAction } from "@/lib/actions/feed";
-const searchAction = vi.mocked(searchArticlesAction);
+import { searchArticlesWithStatusAction } from "@/lib/actions/feed";
+const searchAction = vi.mocked(searchArticlesWithStatusAction);
 
 const ANON_SEARCHES = allowanceOf("searches", "anonymous") as number;
 

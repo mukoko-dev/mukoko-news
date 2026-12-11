@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A failed Nyuchi API call no longer falls back to MongoDB.** `viaGateway` used to run the direct Atlas read whenever `api.nyuchi.com` errored, which moved load onto the cluster exactly when something was already slow. With the API enabled, a failure now logs `[gateway-unavailable]` and either returns the caller's degraded result or rethrows, so Next's caches keep their last good answer: a gateway `fetch` with `next.revalidate` and an `unstable_cache` entry keep serving while revalidation fails, and an ISR page keeps its last good render. With nothing cached: the topic page shows "temporarily unavailable" (`ok: false`), the related rail is empty, the analytics console answers `ok: false` / `answered: false` with empty tables, the coverage claim uses the pinned country list, and `/insights` and its export fail without caching the error. The direct reads still run when the API is not enabled (`NEWS_DATA_SOURCE=mongo` or unconfigured).
+- **Search says it is busy instead of scanning the collection.** When Atlas Search fails or times out, `searchArticles` throws `SearchBusyError` instead of retrying as a case-insensitive regex `find`, which no index can serve. The new `searchArticlesWithStatusAction` returns `{ articles, busy }`, and the search page shows "Search is busy right now" with a retry instead of "No results found". `searchArticlesAction` still returns a plain list.
+- **Every read on these paths has a time limit.** `$search` runs with `maxTimeMS: 5000` (`SEARCH_MAX_TIME_MS`). The `feedSources` reads in `getArticles` (country filter), the article page, NewsBytes, search and `getArticlesByIds` now carry `QUERY_MAX_TIME_MS`.
+
 ## [4.84.0] - 2026-11-28
 
 What merged to `main` after v4.83.0. This is the next minor above the highest tag, v4.83.5: the staging patch tags v4.83.1 to v4.83.5 pushed the highest tag past `VERSION` (4.83.0), so every push to `main` since 2026-11-07 failed the release policy check ("Version 4.83.0 is not allowed after 4.83.5 on main: the policy allows 4.84.0") and tagged nothing. Staging is retired, so this is the last release to reconcile it.

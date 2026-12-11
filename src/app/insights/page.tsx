@@ -18,8 +18,10 @@ import InsightsClient from './insights-client'
  * anyway — a scraper can hold an account — it would only have hidden the data
  * from the researchers and answer engines this page exists to reach.
  *
- * The read layer never throws (each metric degrades to an empty-but-typed
- * result), so a degraded cluster renders empty sections rather than a 500.
+ * The direct read layer never throws (each metric degrades to an
+ * empty-but-typed result), so a degraded cluster renders empty sections rather
+ * than a 500. When the Nyuchi API serves the bundle and fails, the action
+ * throws instead, and ISR keeps serving the last good render of this page.
  */
 export const revalidate = 600
 

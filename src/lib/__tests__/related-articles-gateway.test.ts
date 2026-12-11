@@ -73,18 +73,24 @@ describe('getRelatedArticlesAction', () => {
     expect(getRelatedArticles).not.toHaveBeenCalled()
   })
 
-  it('a 503 falls back to the direct read', async () => {
+  it('a 503 is an empty rail, and never a direct read against Atlas', async () => {
     configure()
     mockFetch.mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    expect(await (await action())('a1', 3)).toEqual([])
+    expect(getRelatedArticles).not.toHaveBeenCalled()
+  })
+
+  it('a network failure is an empty rail, never a thrown error', async () => {
+    configure()
+    mockFetch.mockRejectedValueOnce(new TypeError('fetch failed'))
+    expect(await (await action())('a1', 3)).toEqual([])
+    expect(getRelatedArticles).not.toHaveBeenCalled()
+  })
+
+  it('reads Atlas directly only when the API is not enabled', async () => {
     getRelatedArticles.mockResolvedValueOnce([])
     await (await action())('a1', 3)
     expect(getRelatedArticles).toHaveBeenCalledWith('a1', 3)
-  })
-
-  it('a double failure is an empty rail, never a thrown error', async () => {
-    configure()
-    mockFetch.mockRejectedValueOnce(new TypeError('fetch failed'))
-    getRelatedArticles.mockRejectedValueOnce(new Error('$vectorSearch rejected'))
-    expect(await (await action())('a1', 3)).toEqual([])
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 })

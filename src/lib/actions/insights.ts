@@ -119,8 +119,9 @@ const cachedDetail = unstable_cache(
  * The same bundle from the Nyuchi API gateway (`/v1/news/analytics/insights`,
  * answered from Doris), in one round trip instead of fourteen Atlas reads.
  * Cached for the same ten minutes as the direct path. The two direct entries
- * above stay as the fallback (`viaGateway`) until the gateway path has run
- * clean; see `@/lib/nyuchi-api/client`.
+ * above run only when the API is not enabled (`NEWS_DATA_SOURCE=mongo` or
+ * unconfigured), never as a fallback for a failed API call; see
+ * `@/lib/nyuchi-api/client`.
  */
 const cachedGatewayPanels = unstable_cache(() => fetchInsightsPanels(), ['insights-gateway'], {
   revalidate: 600,
@@ -154,6 +155,10 @@ export interface InsightsBundle {
  * is rate-limited per IP. See `app/api/insights/export/route.ts`.
  */
 export async function getInsightsBundleAction(): Promise<InsightsBundle> {
+  // With the API enabled and failing, this throws rather than running the
+  // fourteen Atlas aggregations below: `cachedGatewayPanels` keeps its last
+  // good entry, `/insights` (ISR) keeps its last good render, and the export
+  // route answers an uncached 500.
   const panels = await viaGateway(
     'insights.bundle',
     () => cachedGatewayPanels(),

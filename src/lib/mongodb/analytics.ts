@@ -371,6 +371,14 @@ function emptyResult(query: NormalizedQuery, ok: boolean): CorpusQueryResult {
   }
 }
 
+/**
+ * The failure shape for a query that could not be answered at all — used when
+ * the Nyuchi API is unavailable, instead of running the query against Atlas.
+ */
+export function unavailableCorpusResult(params: CorpusQueryParams): CorpusQueryResult {
+  return emptyResult(normalizeQuery(params), false)
+}
+
 // ---------------------------------------------------------------------------
 // Parameter normalisation
 // ---------------------------------------------------------------------------
@@ -1120,6 +1128,11 @@ function emptyPreview(query: NormalizedQuery, answered: boolean): CorpusPreview 
   }
 }
 
+/** `unavailableCorpusResult` for the preview: `answered: false`. */
+export function unavailableCorpusPreview(params: CorpusQueryParams): CorpusPreview {
+  return emptyPreview(normalizeQuery(params), false)
+}
+
 /**
  * Run only the facet pass of a corpus query.
  *
@@ -1296,7 +1309,7 @@ export interface CoverageConcentration {
   singleSourceCount: number
 }
 
-const EMPTY_CONCENTRATION = (days: number): CoverageConcentration => {
+export const EMPTY_CONCENTRATION = (days: number): CoverageConcentration => {
   const to = new Date()
   const from = new Date(to.getTime() - (days - 1) * 86_400_000)
   return {
@@ -1405,7 +1418,7 @@ export interface QueryFacets {
   categories: Array<{ slug: string; articles: number }>
 }
 
-const EMPTY_FACETS: QueryFacets = { countries: [], categories: [] }
+export const EMPTY_FACETS: QueryFacets = { countries: [], categories: [] }
 
 /**
  * The filter values worth offering — drawn from what the corpus actually
