@@ -846,17 +846,44 @@ describe('getTopicTimeline', () => {
     expect((filter.$or[0] as { 'engagement.tags': { $in: RegExp[] } })['engagement.tags'].$in).toEqual(
       [/^zimbabwe-elections$/i, /^zimbabwe elections$/i]
     );
-    expect(result.total).toBe(12);
+    // The total is what was read, not a second pass over the window.
+    expect(result.total).toBe(1);
+    expect(result.capped).toBe(false);
   });
 
-  it('caps the window and the count so one topic page cannot scan the corpus', async () => {
+  it('caps the window and never counts, so one topic page cannot scan the corpus', async () => {
     const articles = collectionStub({ find: [[]], count: 5000 });
     useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
 
     await getTopicTimeline('drought', { days: 9999, limit: 9999 });
 
     expect(articles.findCalls[0].limit).toBe(100); // MAX_LIMIT
-    expect(articles.countCalls[0].options).toMatchObject({ limit: 5000 });
+    // A count over the window fetched every article in it, bodies included,
+    // to print one number (2026-12-11).
+    expect(articles.countDocuments).not.toHaveBeenCalled();
+  });
+
+  it('hints the newest-first index, so the planner does not race candidates', async () => {
+    // Unhinted, this read was the largest error group on Vercel: "error while
+    // multiplanner was selecting best plan", and a bare explain of it did not
+    // return in 60s on the live cluster (2026-12-11).
+    const articles = collectionStub({ find: [[articleDoc()]] });
+    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    await getTopicTimeline('zimbabwe-elections');
+
+    expect(articles.findCalls[0].hint).toBe('status_1_datePublished_-1');
+  });
+
+  it('says the total is a floor when the read stopped at its limit', async () => {
+    const full = Array.from({ length: 3 }, (_, i) => articleDoc({ _id: `a-${i}` }));
+    const articles = collectionStub({ find: [full] });
+    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    const result = await getTopicTimeline('drought', { limit: 3 });
+
+    expect(result.total).toBe(3);
+    expect(result.capped).toBe(true);
   });
 
   it('escapes a hostile slug before it becomes a regex', async () => {
