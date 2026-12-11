@@ -15,7 +15,7 @@ import { unstable_cache } from 'next/cache'
 import { getCountries } from '@/lib/mongodb/places'
 import { getDb } from '@/lib/mongodb/client'
 import { resolveEngagementSubject, claimSessionEngagement } from '@/lib/engagement'
-import { getArticles, getArticleById, getRelatedArticles, getNewsByteArticles, searchArticles, getSavedArticles, getTopicTimeline } from '@/lib/mongodb/articles'
+import { getArticles, getArticleById, getRelatedArticles, getNewsByteArticles, searchArticles, SearchBusyError, getSavedArticles, getTopicTimeline } from '@/lib/mongodb/articles'
 import { getCategories, getTrendingCategories } from '@/lib/mongodb/categories'
 import { getSources, getSourceAuthors, getStats, getTrendingAuthors } from '@/lib/mongodb/sources'
 import { getTopCountriesByRecentVolume } from '@/lib/mongodb/coverage'
@@ -231,13 +231,23 @@ export async function getNewsBytesAction(limit = 20) {
   )
 }
 
-export async function searchArticlesAction(
+export interface SearchArticlesResult {
+  articles: Article[]
+  /**
+   * True when the search could not run (Atlas Search failed or timed out) —
+   * NOT when nothing matched. The page says "search is busy" instead of "no
+   * results", because the second is a claim about the corpus.
+   */
+  busy: boolean
+}
+
+export async function searchArticlesWithStatusAction(
   query: string,
   limit = 20,
   filters: { category?: string; countryCode?: string } = {},
-) {
+): Promise<SearchArticlesResult> {
   const safeQuery = parseOrDefault(searchQuerySchema, query, null)
-  if (!safeQuery) return [] as Article[]
+  if (!safeQuery) return { articles: [] as Article[], busy: false }
 
   const safeFilters =
     filters && typeof filters === 'object'
@@ -247,11 +257,22 @@ export async function searchArticlesAction(
         }
       : {}
 
-  return safeRead(
-    'search',
-    () => searchArticles(safeQuery, clampInt(limit, 1, 100, 20), safeFilters),
-    [] as Article[]
-  )
+  try {
+    const articles = await searchArticles(safeQuery, clampInt(limit, 1, 100, 20), safeFilters)
+    return { articles, busy: false }
+  } catch (error) {
+    // `SearchBusyError` is already logged where it happened.
+    if (!(error instanceof SearchBusyError)) console.error('[feed:search]', error)
+    return { articles: [] as Article[], busy: true }
+  }
+}
+
+export async function searchArticlesAction(
+  query: string,
+  limit = 20,
+  filters: { category?: string; countryCode?: string } = {},
+) {
+  return (await searchArticlesWithStatusAction(query, limit, filters)).articles
 }
 
 /**
@@ -330,10 +351,14 @@ export async function getTrendingAuthorsAction(limit = 5) {
   })
 }
 
-export async function getSavedArticlesAction() {
+export async function getSavedArticlesAction(cursor?: string | null) {
   const cookieStore = await cookies()
   const sessionId = cookieStore.get('mukoko_session')?.value
   const safeSessionId = parseOrDefault(idSchema, sessionId, null)
+  // Opaque keyset position from the previous page; a malformed one reads page 1.
+  const safeCursor = typeof cursor === 'string' && cursor.length <= 512 ? cursor : null
+  const read = (key: string) =>
+    safeCursor ? getSavedArticles(key, { cursor: safeCursor }) : getSavedArticles(key)
 
   // Signed-in users read by their stable user key (saves follow the account);
   // any anonymous cookie history is claimed for the user on the way through.
@@ -342,11 +367,11 @@ export async function getSavedArticlesAction() {
     if (safeSessionId) {
       await claimSessionEngagement(await getDb(), safeSessionId, subject.key)
     }
-    return getSavedArticles(subject.key)
+    return read(subject.key)
   }
 
-  if (!safeSessionId) return { articles: [] as Article[] }
-  return getSavedArticles(safeSessionId)
+  if (!safeSessionId) return { articles: [] as Article[], nextCursor: null }
+  return read(safeSessionId)
 }
 
 /** Topic slugs are enrichment-generated: lowercase words joined by hyphens. */
@@ -378,8 +403,9 @@ export async function getTopicTimelineAction(slug: string, days = 30): Promise<T
   }
   const window = clampInt(days, 1, 90, 30)
   try {
-    // The API matches in Doris and hydrates by `_id`; the direct read is the
-    // fallback while the API path proves itself (see `@/lib/nyuchi-api/client`).
+    // The API matches in Doris and hydrates by `_id`. If it fails, this throws
+    // (no direct-read fallback; see `@/lib/nyuchi-api/client`) and the page
+    // says "temporarily unavailable" via `ok: false`.
     const result = await viaGateway(
       'topic.timeline',
       () => fetchTopicTimeline(trimmed, window),

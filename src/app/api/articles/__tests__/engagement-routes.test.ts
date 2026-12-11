@@ -1,8 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import { POST as likePost } from '@/app/api/articles/[id]/like/route';
+import {
+  POST as likePost,
+  PUT as likePut,
+  DELETE as likeDelete,
+} from '@/app/api/articles/[id]/like/route';
 import { POST as viewPost } from '@/app/api/articles/[id]/view/route';
-import { POST as savePost } from '@/app/api/articles/[id]/save/route';
+import {
+  POST as savePost,
+  PUT as savePut,
+  DELETE as saveDelete,
+} from '@/app/api/articles/[id]/save/route';
 import { getDb } from '@/lib/mongodb/client';
 
 // The routes hit MongoDB through getDb() — mock the client module so no
@@ -40,6 +48,7 @@ type MockCollection = {
   findOne: ReturnType<typeof vi.fn>;
   insertOne: ReturnType<typeof vi.fn>;
   deleteOne: ReturnType<typeof vi.fn>;
+  deleteMany: ReturnType<typeof vi.fn>;
   updateOne: ReturnType<typeof vi.fn>;
   findOneAndUpdate: ReturnType<typeof vi.fn>;
   countDocuments: ReturnType<typeof vi.fn>;
@@ -50,8 +59,9 @@ function makeCollection(overrides: Partial<MockCollection> = {}): MockCollection
     findOne: vi.fn().mockResolvedValue(null),
     insertOne: vi.fn().mockResolvedValue({ acknowledged: true }),
     deleteOne: vi.fn().mockResolvedValue({ deletedCount: 1 }),
+    deleteMany: vi.fn().mockResolvedValue({ deletedCount: 1 }),
     updateOne: vi.fn().mockResolvedValue({ modifiedCount: 1 }),
-    findOneAndUpdate: vi.fn().mockResolvedValue({ views: 1 }),
+    findOneAndUpdate: vi.fn().mockResolvedValue(null),
     countDocuments: vi.fn().mockResolvedValue(0),
     ...overrides,
   };
@@ -82,9 +92,15 @@ function nextIp(): string {
 const BROWSER_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
-function makeRequest(path: string, ip: string, cookie?: string, userAgent: string | null = BROWSER_UA): NextRequest {
+function makeRequest(
+  path: string,
+  ip: string,
+  cookie?: string,
+  method = 'POST',
+  userAgent: string | null = BROWSER_UA,
+): NextRequest {
   return new NextRequest(`http://localhost${path}`, {
-    method: 'POST',
+    method,
     headers: {
       'x-forwarded-for': ip,
       ...(userAgent ? { 'user-agent': userAgent } : {}),
@@ -105,49 +121,112 @@ beforeEach(() => {
   signedIn();
 });
 
-describe('POST /api/articles/[id]/like', () => {
-  it('likes an article under the signed-in user key', async () => {
+const DUPLICATE = () => Object.assign(new Error('dup'), { code: 11000 });
+
+describe('/api/articles/[id]/like', () => {
+  it('PUT likes an article under the signed-in user key and moves the count by one', async () => {
     const cols = useDb({
-      articles: makeCollection({ findOne: vi.fn().mockResolvedValue({ _id: 'a-1' }) }),
-      articleLikes: makeCollection({ countDocuments: vi.fn().mockResolvedValue(5) }),
+      articles: makeCollection({
+        findOne: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 4 }),
+        findOneAndUpdate: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 5 }),
+      }),
+      articleLikes: makeCollection(),
     });
 
-    const res = await likePost(makeRequest('/api/articles/a-1/like', nextIp()), withParams('a-1'));
+    const res = await likePut(makeRequest('/api/articles/a-1/like', nextIp(), undefined, 'PUT'), withParams('a-1'));
 
     expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toMatchObject({ success: true, liked: true, count: 5 });
-    expect(cols.articleLikes.insertOne).toHaveBeenCalledOnce();
+    expect(await res.json()).toMatchObject({ success: true, liked: true, count: 5 });
     // The like is stored against `user:<id>`, which is what makes it follow the
     // account across devices.
     expect(cols.articleLikes.insertOne.mock.calls[0][0]).toMatchObject({
+      articleId: 'a-1',
       sessionId: 'user:user_1',
     });
-    // No anonymous cookie is minted any more: a caller without a session never
-    // reaches this code, so minting one would be dead state on a real user.
+    expect(cols.articles.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'a-1' },
+      { $inc: { likesCount: 1 } },
+      expect.objectContaining({ returnDocument: 'after' })
+    );
+    // The per-like recount is gone: it was a read that grows with popularity.
+    expect(cols.articleLikes.countDocuments).not.toHaveBeenCalled();
+    // No anonymous cookie is minted: a caller without a session never reaches
+    // this code, so minting one would be dead state on a real user.
     expect(res.cookies.get('mukoko_session')).toBeUndefined();
   });
 
-  it('toggles the like off when the unique index reports a duplicate', async () => {
+  it('a retried PUT is a no-op: still liked, nothing deleted, the article untouched', async () => {
     const cols = useDb({
-      articles: makeCollection({ findOne: vi.fn().mockResolvedValue({ _id: 'a-1' }) }),
-      articleLikes: makeCollection({
-        insertOne: vi.fn().mockRejectedValue(Object.assign(new Error('dup'), { code: 11000 })),
-        countDocuments: vi.fn().mockResolvedValue(4),
-      }),
+      articles: makeCollection({ findOne: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 5 }) }),
+      articleLikes: makeCollection({ insertOne: vi.fn().mockRejectedValue(DUPLICATE()) }),
     });
 
-    const res = await likePost(
-      makeRequest('/api/articles/a-1/like', nextIp(), 'mukoko_session=sess-1'),
+    const res = await likePut(makeRequest('/api/articles/a-1/like', nextIp(), undefined, 'PUT'), withParams('a-1'));
+
+    expect(res.status).toBe(200);
+    // The old toggle answered `liked: false` here — a retried tap unliked.
+    expect(await res.json()).toMatchObject({ success: true, liked: true, count: 5 });
+    expect(cols.articleLikes.deleteMany).not.toHaveBeenCalled();
+    expect(cols.articles.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('DELETE unlikes and moves the count down by one, never below zero', async () => {
+    const cols = useDb({
+      articles: makeCollection({
+        findOne: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 5 }),
+        findOneAndUpdate: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 4 }),
+      }),
+      articleLikes: makeCollection(),
+    });
+
+    const res = await likeDelete(
+      makeRequest('/api/articles/a-1/like', nextIp(), 'mukoko_session=sess-1', 'DELETE'),
       withParams('a-1')
     );
 
     expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toMatchObject({ success: true, liked: false, count: 4 });
-    // The cookie is still SENT, but the user key wins — that is what stops a
-    // signed-in reader's like being filed under whatever browser they used.
-    expect(cols.articleLikes.deleteOne).toHaveBeenCalledWith({
+    expect(await res.json()).toMatchObject({ success: true, liked: false, count: 4 });
+    expect(cols.articleLikes.insertOne).not.toHaveBeenCalled();
+    // The cookie is still SENT, but the user key wins.
+    expect(cols.articleLikes.deleteMany).toHaveBeenCalledWith({
+      articleId: 'a-1',
+      sessionId: 'user:user_1',
+    });
+    expect(cols.articles.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'a-1', likesCount: { $gt: 0 } },
+      { $inc: { likesCount: -1 } },
+      expect.anything()
+    );
+  });
+
+  it('a retried DELETE changes nothing and does not touch the count', async () => {
+    const cols = useDb({
+      articles: makeCollection({ findOne: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 4 }) }),
+      articleLikes: makeCollection({ deleteMany: vi.fn().mockResolvedValue({ deletedCount: 0 }) }),
+    });
+
+    const res = await likeDelete(
+      makeRequest('/api/articles/a-1/like', nextIp(), undefined, 'DELETE'),
+      withParams('a-1')
+    );
+
+    expect(await res.json()).toMatchObject({ success: true, liked: false, count: 4 });
+    expect(cols.articles.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('POST still toggles off on a duplicate, for clients cached before PUT/DELETE', async () => {
+    const cols = useDb({
+      articles: makeCollection({
+        findOne: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 5 }),
+        findOneAndUpdate: vi.fn().mockResolvedValue({ _id: 'a-1', likesCount: 4 }),
+      }),
+      articleLikes: makeCollection({ insertOne: vi.fn().mockRejectedValue(DUPLICATE()) }),
+    });
+
+    const res = await likePost(makeRequest('/api/articles/a-1/like', nextIp()), withParams('a-1'));
+
+    expect(await res.json()).toMatchObject({ success: true, liked: false, count: 4 });
+    expect(cols.articleLikes.deleteMany).toHaveBeenCalledWith({
       articleId: 'a-1',
       sessionId: 'user:user_1',
     });
@@ -272,7 +351,7 @@ describe('POST /api/articles/[id]/view', () => {
     ['no user agent at all', null],
   ])('does not count %s and never touches the database', async (_label, ua) => {
     const res = await viewPost(
-      makeRequest('/api/articles/a-2/view', nextIp(), undefined, ua),
+      makeRequest('/api/articles/a-2/view', nextIp(), undefined, 'POST', ua),
       withParams('a-2')
     );
 
@@ -325,35 +404,66 @@ describe('POST /api/articles/[id]/view', () => {
   });
 });
 
-describe('POST /api/articles/[id]/save', () => {
-  it('saves an article when no prior save exists', async () => {
-    const cols = useDb({ articleSaves: makeCollection() }); // findOne resolves null
+describe('/api/articles/[id]/save', () => {
+  it('PUT saves with a single insert and no read first', async () => {
+    const cols = useDb({ articleSaves: makeCollection() });
 
-    const res = await savePost(makeRequest('/api/articles/a-3/save', nextIp()), withParams('a-3'));
+    const res = await savePut(makeRequest('/api/articles/a-3/save', nextIp(), undefined, 'PUT'), withParams('a-3'));
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ success: true, saved: true });
     expect(cols.articleSaves.insertOne).toHaveBeenCalledOnce();
+    // The check-then-act read is gone: the unique index decides.
+    expect(cols.articleSaves.findOne).not.toHaveBeenCalled();
   });
 
-  it('unsaves when a prior save exists', async () => {
+  it('a retried PUT answers saved, not unsaved', async () => {
     const cols = useDb({
-      articleSaves: makeCollection({
-        findOne: vi.fn().mockResolvedValue({ articleId: 'a-3', sessionId: 'user:user_1' }),
-      }),
+      articleSaves: makeCollection({ insertOne: vi.fn().mockRejectedValue(DUPLICATE()) }),
     });
 
-    const res = await savePost(
-      makeRequest('/api/articles/a-3/save', nextIp(), 'mukoko_session=sess-3'),
+    const res = await savePut(makeRequest('/api/articles/a-3/save', nextIp(), undefined, 'PUT'), withParams('a-3'));
+
+    expect(await res.json()).toMatchObject({ success: true, saved: true });
+    expect(cols.articleSaves.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('DELETE unsaves under the signed-in user key', async () => {
+    const cols = useDb({ articleSaves: makeCollection() });
+
+    const res = await saveDelete(
+      makeRequest('/api/articles/a-3/save', nextIp(), 'mukoko_session=sess-3', 'DELETE'),
       withParams('a-3')
     );
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ success: true, saved: false });
-    expect(cols.articleSaves.deleteOne).toHaveBeenCalledWith({
+    expect(cols.articleSaves.insertOne).not.toHaveBeenCalled();
+    expect(cols.articleSaves.deleteMany).toHaveBeenCalledWith({
       articleId: 'a-3',
       sessionId: 'user:user_1',
     });
+  });
+
+  it('POST still toggles, for clients cached before PUT/DELETE', async () => {
+    const cols = useDb({
+      articleSaves: makeCollection({ insertOne: vi.fn().mockRejectedValue(DUPLICATE()) }),
+    });
+
+    const res = await savePost(makeRequest('/api/articles/a-3/save', nextIp()), withParams('a-3'));
+
+    expect(await res.json()).toMatchObject({ success: true, saved: false });
+    expect(cols.articleSaves.deleteMany).toHaveBeenCalledOnce();
+  });
+
+  it('rejects an unexpected database error with 500', async () => {
+    useDb({
+      articleSaves: makeCollection({ insertOne: vi.fn().mockRejectedValue(new Error('boom')) }),
+    });
+
+    const res = await savePut(makeRequest('/api/articles/a-3/save', nextIp(), undefined, 'PUT'), withParams('a-3'));
+
+    expect(res.status).toBe(500);
   });
 
   it('rejects an invalid article id with 400 before touching Mongo', async () => {

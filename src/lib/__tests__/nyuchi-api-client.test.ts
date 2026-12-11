@@ -6,8 +6,9 @@
  *     direct read runs (merging the migration before its infrastructure exists
  *     must be a no-op);
  *   - `NEWS_DATA_SOURCE=mongo` forces the direct path even when configured;
- *   - a gateway failure (503, timeout, a body with no envelope) falls back to
- *     the direct read instead of becoming an error page or a fabricated zero;
+ *   - a gateway failure (503, timeout, a body with no envelope) NEVER runs the
+ *     direct MongoDB read: it returns the caller's degraded value or rethrows,
+ *     so an API outage cannot become an Atlas stampede;
  *   - the internal key travels in headers and never in the URL;
  *   - credentialed reads are `no-store`; public ones carry `next.revalidate`.
  */
@@ -68,19 +69,39 @@ describe('the switch', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
-  it('a gateway failure falls back to the direct read and says so', async () => {
+  it('a gateway failure never runs the direct read: it rethrows and says so', async () => {
     configure()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { viaGateway, GatewayError } = await load()
+    const direct = vi.fn(async () => 'direct')
+    await expect(
+      viaGateway(
+        'analytics.corpus',
+        async () => {
+          throw new GatewayError('down', 503)
+        },
+        direct
+      )
+    ).rejects.toThrow('down')
+    expect(direct).not.toHaveBeenCalled()
+    expect(warn.mock.calls[0][0]).toBe('[gateway-unavailable] analytics.corpus (503):')
+  })
+
+  it('a gateway failure returns the caller’s degraded value when it gives one', async () => {
+    configure()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { viaGateway, GatewayError } = await load()
+    const direct = vi.fn(async () => 'direct')
     const result = await viaGateway(
-      'analytics.corpus',
+      't',
       async () => {
         throw new GatewayError('down', 503)
       },
-      async () => 'direct'
+      direct,
+      () => 'degraded'
     )
-    expect(result).toBe('direct')
-    expect(warn.mock.calls[0][0]).toBe('[gateway-fallback] analytics.corpus (503):')
+    expect(result).toBe('degraded')
+    expect(direct).not.toHaveBeenCalled()
   })
 })
 

@@ -1,6 +1,7 @@
 /**
- * The /topic/[slug] read: through the Nyuchi API, back to Atlas if the API
- * cannot answer, and NEVER a thrown error.
+ * The /topic/[slug] read: through the Nyuchi API when it is enabled, Atlas
+ * only when it is not, `ok: false` (never a direct read) when the API cannot
+ * answer, and NEVER a thrown error.
  *
  * On 2026-10-02 this action was the one feed read without `safeRead`; its
  * timeouts reached the page as ~21.6k HTTP 500s a day, and ISR never caches a
@@ -91,21 +92,20 @@ describe('getTopicTimelineAction', () => {
     expect(getTopicTimeline).not.toHaveBeenCalled()
   })
 
-  it('falls back to the direct read when the API answers 503', async () => {
+  it('a 503 is ok:false ("temporarily unavailable"), and never a direct read against Atlas', async () => {
     configure()
     mockFetch.mockResolvedValueOnce(new Response('{}', { status: 503 }))
-    getTopicTimeline.mockResolvedValueOnce({ articles: [], total: 0 })
     const result = await (await action())('cholera')
-    expect(getTopicTimeline).toHaveBeenCalledWith('cholera', { days: 30 })
-    expect(result).toMatchObject({ ok: true, total: 0 })
+    expect(getTopicTimeline).not.toHaveBeenCalled()
+    expect(result).toEqual({ topic: 'cholera', articles: [], total: 0, ok: false })
   })
 
-  it('never throws: a read that fails both ways is ok:false, not a 500', async () => {
+  it('never throws: a network failure is ok:false, not a 500', async () => {
     configure()
     mockFetch.mockRejectedValueOnce(new TypeError('fetch failed'))
-    getTopicTimeline.mockRejectedValueOnce(new Error('operation exceeded time limit'))
     const result = await (await action())('cholera')
     expect(result).toEqual({ topic: 'cholera', articles: [], total: 0, ok: false })
+    expect(getTopicTimeline).not.toHaveBeenCalled()
   })
 
   it('also never throws on the direct path alone', async () => {

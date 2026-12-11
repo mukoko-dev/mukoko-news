@@ -5,6 +5,7 @@ import {
   getArticleAction,
   getNewsBytesAction,
   searchArticlesAction,
+  searchArticlesWithStatusAction,
   getTrendingCategoriesAction,
   getTrendingAuthorsAction,
   getSavedArticlesAction,
@@ -14,6 +15,7 @@ import {
   getArticleById,
   getNewsByteArticles,
   searchArticles,
+  SearchBusyError,
   getSavedArticles,
 } from '../mongodb/articles';
 import { getTrendingCategories } from '../mongodb/categories';
@@ -40,6 +42,7 @@ vi.mock('../mongodb/articles', () => ({
   getArticleById: vi.fn().mockResolvedValue(null),
   getNewsByteArticles: vi.fn().mockResolvedValue([]),
   searchArticles: vi.fn().mockResolvedValue([]),
+  SearchBusyError: class SearchBusyError extends Error {},
   getSavedArticles: vi.fn().mockResolvedValue({ articles: [] }),
 }));
 
@@ -269,14 +272,14 @@ describe('trending actions input validation', () => {
 describe('getSavedArticlesAction input validation', () => {
   it('returns empty when there is no session cookie', async () => {
     const result = await getSavedArticlesAction();
-    expect(result).toEqual({ articles: [] });
+    expect(result).toEqual({ articles: [], nextCursor: null });
     expect(getSavedArticles).not.toHaveBeenCalled();
   });
 
   it('rejects an absurd session id without touching the DB', async () => {
     mockCookieGet.mockReturnValue({ value: 'x'.repeat(4096) });
     const result = await getSavedArticlesAction();
-    expect(result).toEqual({ articles: [] });
+    expect(result).toEqual({ articles: [], nextCursor: null });
     expect(getSavedArticles).not.toHaveBeenCalled();
   });
 
@@ -299,6 +302,12 @@ describe('getSavedArticlesAction input validation', () => {
     await getSavedArticlesAction();
     expect(mockClaim).not.toHaveBeenCalled();
     expect(getSavedArticles).toHaveBeenCalledWith('user:user_123');
+  });
+
+  it('forwards the next-page cursor', async () => {
+    mockResolveSubject.mockResolvedValue({ key: 'user:user_123', isUser: true });
+    await getSavedArticlesAction('cursor-abc');
+    expect(getSavedArticles).toHaveBeenCalledWith('user:user_123', { cursor: 'cursor-abc' });
   });
 });
 
@@ -334,6 +343,22 @@ describe('reads degrade instead of throwing', () => {
   it('searchArticlesAction returns an empty list', async () => {
     vi.mocked(searchArticles).mockImplementationOnce(boom);
     await expect(searchArticlesAction('zimbabwe')).resolves.toEqual([]);
+  });
+
+  it('search says it is busy when Atlas Search fails, rather than "no results"', async () => {
+    vi.mocked(searchArticles).mockRejectedValueOnce(new SearchBusyError());
+    await expect(searchArticlesWithStatusAction('zimbabwe')).resolves.toEqual({
+      articles: [],
+      busy: true,
+    });
+  });
+
+  it('an empty match is not busy', async () => {
+    vi.mocked(searchArticles).mockResolvedValueOnce([]);
+    await expect(searchArticlesWithStatusAction('zimbabwe')).resolves.toEqual({
+      articles: [],
+      busy: false,
+    });
   });
 
   it('getArticleAction returns null', async () => {

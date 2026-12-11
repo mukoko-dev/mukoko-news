@@ -22,6 +22,11 @@ import {
   searchArticles,
   getSavedArticles,
   getTopicTimeline,
+  SearchBusyError,
+  SEARCH_MAX_TIME_MS,
+  encodeSavedCursor,
+  decodeSavedCursor,
+  SAVED_PAGE_MAX,
 } from '../mongodb/articles';
 import { getDb } from '../mongodb/client';
 import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
@@ -719,35 +724,27 @@ describe('searchArticles', () => {
     });
   });
 
-  it('degrades to a regex scan when the Atlas Search index is not active', async () => {
-    // The index can be missing or still building on a fresh cluster. Search
-    // returning zero results looks identical to "no matches" to a reader, so
-    // the fallback is the difference between a working search box and a dead one.
-    const articles = collectionStub({
-      aggregate: [new Error('index not found')],
-      find: [[articleDoc()]],
-    });
-    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
-
-    const results = await searchArticles('cyclone', 10);
-
-    expect(results).toHaveLength(1);
-    expect(articles.findCalls[0].filter).toMatchObject({
-      status: { $in: ['approved', 'published'] },
-    });
-    expect(articles.findCalls[0].projection).toEqual(LIST_PROJECTION);
-  });
-
-  it('escapes regex metacharacters in the fallback query', async () => {
-    // The query string is reader input. `.*` unescaped matches every article,
-    // and an unbalanced `(` throws a SyntaxError mid-request.
-    const articles = collectionStub({ aggregate: [new Error('no index')], find: [[]] });
+  it('caps the search at its own short time budget', async () => {
+    const articles = collectionStub({ aggregate: [[]] });
     useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
 
-    await searchArticles('a.*b(', 10);
+    await searchArticles('cyclone', 10);
 
-    const filter = articles.findCalls[0].filter as { $or: Array<{ headline?: RegExp }> };
-    expect(filter.$or[0].headline?.source).toBe('a\\.\\*b\\(');
+    expect(articles.aggregateCalls[0].options).toEqual({ maxTimeMS: SEARCH_MAX_TIME_MS });
+    expect(SEARCH_MAX_TIME_MS).toBeLessThanOrEqual(5000);
+  });
+
+  it('says search is busy when Atlas Search fails, and never falls back to a regex scan', async () => {
+    // The old fallback was a case-insensitive regex `find`: no index can serve
+    // it, so it scanned the collection — and it ran exactly when search was
+    // already failing. A "busy" answer costs nothing.
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const articles = collectionStub({ aggregate: [new Error('index not found')] });
+    useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
+
+    await expect(searchArticles('cyclone', 10)).rejects.toBeInstanceOf(SearchBusyError);
+    expect(articles.find).not.toHaveBeenCalled();
+    quiet.mockRestore();
   });
 
   it('post-filters by country against the sources that actually belong to it', async () => {
@@ -773,7 +770,7 @@ describe('getSavedArticles', () => {
     const articles = collectionStub();
     useDb({ articles, articleSaves: collectionStub({ find: [[]] }) });
 
-    expect(await getSavedArticles('user:1')).toEqual({ articles: [] });
+    expect(await getSavedArticles('user:1')).toEqual({ articles: [], nextCursor: null });
     expect(articles.find).not.toHaveBeenCalled();
   });
 
@@ -789,7 +786,74 @@ describe('getSavedArticles', () => {
     const result = await getSavedArticles('user:1');
 
     expect(result.articles.map((a) => a.id)).toEqual(['b', 'a']);
-    expect(saves.findCalls[0].sort).toEqual({ createdAt: -1 });
+    // `_id` breaks ties between saves made in the same millisecond, so the
+    // keyset cursor below never skips or repeats one.
+    expect(saves.findCalls[0].sort).toEqual({ createdAt: -1, _id: -1 });
+  });
+
+  it('reads one bounded page and hands back a cursor when there is more', async () => {
+    // It used to read every save the reader ever made, then `$in` all of them.
+    const at = new Date('2026-12-01T10:00:00.000Z');
+    const rows = Array.from({ length: SAVED_PAGE_MAX + 1 }, (_, i) => ({
+      _id: `s${i}`,
+      articleId: `a${i}`,
+      createdAt: at,
+    }));
+    const saves = collectionStub({ find: [rows] });
+    useDb({ articleSaves: saves, articles: collectionStub({ find: [[]] }) });
+
+    const result = await getSavedArticles('user:1');
+
+    expect(saves.findCalls[0].limit).toBe(SAVED_PAGE_MAX + 1);
+    expect(saves.findCalls[0].maxTimeMS).toBe(15000);
+    expect(saves.findCalls[0].projection).toEqual({ _id: 1, articleId: 1, createdAt: 1 });
+    const last = rows[SAVED_PAGE_MAX - 1];
+    expect(result.nextCursor).toBe(encodeSavedCursor(last.createdAt, last._id));
+  });
+
+  it('continues strictly after the cursor position', async () => {
+    const at = new Date('2026-12-01T10:00:00.000Z');
+    const saves = collectionStub({ find: [[]] });
+    useDb({ articleSaves: saves });
+
+    const result = await getSavedArticles('user:1', { cursor: encodeSavedCursor(at, 's9') });
+
+    expect(saves.findCalls[0].filter).toEqual({
+      sessionId: 'user:1',
+      $or: [{ createdAt: { $lt: at } }, { createdAt: at, _id: { $lt: 's9' } }],
+    });
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it('caps the page size at the maximum whatever the caller asks for', async () => {
+    const saves = collectionStub({ find: [[]] });
+    useDb({ articleSaves: saves });
+
+    await getSavedArticles('user:1', { limit: 10_000 });
+
+    expect(saves.findCalls[0].limit).toBe(SAVED_PAGE_MAX + 1);
+  });
+
+  it('ignores a malformed cursor and reads the first page', async () => {
+    expect(decodeSavedCursor('not-a-cursor')).toBeNull();
+    expect(decodeSavedCursor('x'.repeat(600))).toBeNull();
+    const saves = collectionStub({ find: [[]] });
+    useDb({ articleSaves: saves });
+
+    await getSavedArticles('user:1', { cursor: 'not-a-cursor' });
+
+    expect(saves.findCalls[0].filter).toEqual({ sessionId: 'user:1' });
+  });
+
+  it('renders a duplicated save row once', async () => {
+    const saves = collectionStub({ find: [[{ articleId: 'a' }, { articleId: 'a' }]] });
+    const articles = collectionStub({ find: [[articleDoc({ _id: 'a' })]] });
+    useDb({ articles, articleSaves: saves, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    const result = await getSavedArticles('user:1');
+
+    expect(result.articles.map((a) => a.id)).toEqual(['a']);
+    expect(articles.findCalls[0].filter).toEqual({ _id: { $in: ['a'] } });
   });
 
   it('drops a save whose article has since been deleted rather than emitting a hole', async () => {

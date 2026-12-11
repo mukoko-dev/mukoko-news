@@ -10,8 +10,9 @@
  * pages render either path unchanged.
  *
  * Every function throws on failure (see `gatewayGet`); the callers in
- * `src/lib/actions/*` wrap them in `viaGateway`, which falls back to the direct
- * read. Nothing here returns a placeholder.
+ * `src/lib/actions/*` wrap them in `viaGateway`, which never falls back to
+ * the direct read when the API is enabled: it returns a degraded result or
+ * rethrows so the last cached answer stands. Nothing here returns a placeholder.
  *
  * SERVER ONLY — see `./client`.
  */

@@ -313,7 +313,7 @@ describe('API Client', () => {
 
   describe('User Engagement APIs', () => {
     describe('likeArticle', () => {
-      it('should POST to like endpoint', async () => {
+      it('should PUT to like (set semantics, safe to retry)', async () => {
         mockFetch.mockResolvedValueOnce({
           ok: true,
           json: () => Promise.resolve({ success: true, liked: true }),
@@ -323,14 +323,28 @@ describe('API Client', () => {
 
         expect(mockFetch).toHaveBeenCalledWith(
           expect.stringContaining('/api/articles/123/like'),
-          expect.objectContaining({ method: 'POST' })
+          expect.objectContaining({ method: 'PUT' })
         );
         expect(result.liked).toBe(true);
+      });
+
+      it('should DELETE to unlike', async () => {
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          json: () => Promise.resolve({ success: true, liked: false }),
+        });
+
+        await api.likeArticle('123', false);
+
+        expect(mockFetch).toHaveBeenCalledWith(
+          expect.stringContaining('/api/articles/123/like'),
+          expect.objectContaining({ method: 'DELETE' })
+        );
       });
     });
 
     describe('saveArticle', () => {
-      it('should POST to save endpoint', async () => {
+      it('should PUT to save (set semantics, safe to retry)', async () => {
         mockFetch.mockResolvedValueOnce({
           ok: true,
           json: () => Promise.resolve({ success: true, saved: true }),
@@ -340,9 +354,23 @@ describe('API Client', () => {
 
         expect(mockFetch).toHaveBeenCalledWith(
           expect.stringContaining('/api/articles/123/save'),
-          expect.objectContaining({ method: 'POST' })
+          expect.objectContaining({ method: 'PUT' })
         );
         expect(result.saved).toBe(true);
+      });
+
+      it('should DELETE to unsave', async () => {
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          json: () => Promise.resolve({ success: true, saved: false }),
+        });
+
+        await api.saveArticle('123', false);
+
+        expect(mockFetch).toHaveBeenCalledWith(
+          expect.stringContaining('/api/articles/123/save'),
+          expect.objectContaining({ method: 'DELETE' })
+        );
       });
     });
 

@@ -521,6 +521,7 @@ export async function getArticles(params: {
   if (countries?.length) {
     const sources = await db.collection<MongoFeedSource>('feedSources')
       .find({ countryCode: { $in: countries } }, { projection: { _id: 1 } })
+      .maxTimeMS(QUERY_MAX_TIME_MS)
       .toArray()
     const sourceIds = sources.map(s => s._id)
     filter.feedSourceId = { $in: sourceIds }
@@ -648,7 +649,7 @@ export async function getArticles(params: {
 async function resolveArticleDetail(doc: MongoArticle): Promise<Article> {
   const db = await getDb()
   const [source, organization] = await Promise.all([
-    db.collection<MongoFeedSource>('feedSources').findOne({ _id: doc.feedSourceId }),
+    db.collection<MongoFeedSource>('feedSources').findOne({ _id: doc.feedSourceId }, { maxTimeMS: QUERY_MAX_TIME_MS }),
     getPublisherOrganization(doc.mediaOrganizationId),
   ])
   return toArticle(doc, source || undefined, { fullContent: true, organization })
@@ -803,10 +804,25 @@ export async function getNewsByteArticles(limit = 10): Promise<Article[]> {
   const sourceIds = [...new Set(docs.map(d => d.feedSourceId))]
   const sources = await db.collection<MongoFeedSource>('feedSources')
     .find({ _id: { $in: sourceIds } })
+    .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
   const sourceMap = new Map(sources.map(s => [s._id, s]))
 
   return docs.map(d => toArticle(d, sourceMap.get(d.feedSourceId)))
+}
+
+/**
+ * Budget for one Atlas Search query. Tighter than `QUERY_MAX_TIME_MS`: a search
+ * box should answer fast or say it is busy, not hold a request for 15 seconds.
+ */
+export const SEARCH_MAX_TIME_MS = 5000
+
+/** Atlas Search failed or timed out. The search page shows "busy", not "no results". */
+export class SearchBusyError extends Error {
+  constructor() {
+    super('Search is busy')
+    this.name = 'SearchBusyError'
+  }
 }
 
 export async function searchArticles(
@@ -848,20 +864,17 @@ export async function searchArticles(
 
   let docs: MongoArticle[]
   try {
-    docs = await db.collection<MongoArticle>('articles').aggregate<MongoArticle>(pipeline).toArray()
-  } catch {
-    // Fall back to regex if Atlas Search index is not yet active
-    const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
     docs = await db
       .collection<MongoArticle>('articles')
-      .find({
-        status: { $in: ['approved', 'published'] },
-        $or: [{ headline: re }, { description: re }],
-      }, { projection: LIST_PROJECTION })
-      .sort({ datePublished: -1 })
-      .limit(limit)
-      .maxTimeMS(QUERY_MAX_TIME_MS)
+      .aggregate<MongoArticle>(pipeline, { maxTimeMS: SEARCH_MAX_TIME_MS })
       .toArray()
+  } catch (error) {
+    // No fallback. This used to retry as a case-insensitive regex `find`, which
+    // no index can serve: a collection scan of `articles`, run exactly when
+    // Atlas Search was already failing or slow. The caller shows "search is
+    // busy" instead.
+    console.error('[articles.search] $search failed', error)
+    throw new SearchBusyError()
   }
 
   // Post-filter by country if requested
@@ -871,6 +884,7 @@ export async function searchArticles(
     const countrySources = await db
       .collection<MongoFeedSource>('feedSources')
       .find({ _id: { $in: sourceIds }, countryCode: filters.countryCode })
+      .maxTimeMS(QUERY_MAX_TIME_MS)
       .toArray()
     const allowed = new Set(countrySources.map(s => s._id))
     filtered = docs.filter(d => allowed.has(d.feedSourceId))
@@ -880,6 +894,7 @@ export async function searchArticles(
   const sources = await db
     .collection<MongoFeedSource>('feedSources')
     .find({ _id: { $in: sourceIds } })
+    .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
   const sourceMap = new Map(sources.map(s => [s._id, s]))
 
@@ -908,6 +923,7 @@ export async function getArticlesByIds(ids: string[]): Promise<Article[]> {
   const sourceIds = [...new Set(docs.map(d => d.feedSourceId))]
   const sources = await db.collection<MongoFeedSource>('feedSources')
     .find({ _id: { $in: sourceIds } })
+    .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
   const sourceMap = new Map(sources.map(s => [s._id, s]))
 
@@ -915,14 +931,71 @@ export async function getArticlesByIds(ids: string[]): Promise<Article[]> {
   return ids.map(id => articleMap.get(id)).filter(Boolean) as Article[]
 }
 
-export async function getSavedArticles(sessionId: string): Promise<{ articles: Article[] }> {
+/** Most saved cards one page returns. */
+export const SAVED_PAGE_MAX = 50
+
+/** Keyset cursor over a reader's saves: the save time and row id of the last one returned. */
+export function encodeSavedCursor(createdAt: Date, id: string): string {
+  return Buffer.from(`${createdAt.toISOString()}|${id}`, 'utf8').toString('base64url')
+}
+
+export function decodeSavedCursor(raw: string | undefined | null): { at: Date; id: string } | null {
+  if (!raw || typeof raw !== 'string' || raw.length > 512) return null
+  try {
+    const [iso, ...rest] = Buffer.from(raw, 'base64url').toString('utf8').split('|')
+    const id = rest.join('|')
+    const at = new Date(iso)
+    if (!iso || !id || Number.isNaN(at.getTime())) return null
+    return { at, id }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * One page of a reader's saves, newest first, as list cards.
+ *
+ * Paged by a keyset cursor on `(createdAt, _id)`, so page 40 costs what page 1
+ * does. It used to read every save the reader had ever made and then `$in`
+ * all of them against `articles` in one go — a read that grows with the
+ * reader's history and ends in an unbounded `$in`.
+ */
+export async function getSavedArticles(
+  sessionId: string,
+  opts: { cursor?: string | null; limit?: number } = {}
+): Promise<{ articles: Article[]; nextCursor: string | null }> {
+  const limit = clampInt(opts.limit ?? SAVED_PAGE_MAX, 1, SAVED_PAGE_MAX, SAVED_PAGE_MAX)
+  const after = decodeSavedCursor(opts.cursor)
   const db = await getDb()
   const saves = await db.collection('articleSaves')
-    .find({ sessionId })
-    .sort({ createdAt: -1 })
+    .find(
+      after
+        ? {
+            sessionId,
+            $or: [
+              { createdAt: { $lt: after.at } },
+              { createdAt: after.at, _id: { $lt: after.id as unknown as never } },
+            ],
+          }
+        : { sessionId },
+      { projection: { _id: 1, articleId: 1, createdAt: 1 } }
+    )
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
 
-  return { articles: await getArticlesByIds(saves.map(s => s.articleId as string)) }
+  const page = saves.slice(0, limit)
+  const last = page[page.length - 1]
+  const nextCursor =
+    saves.length > limit && last?.createdAt instanceof Date
+      ? encodeSavedCursor(last.createdAt, String(last._id))
+      : null
+
+  // A duplicate save row (written before the unique index existed) must not
+  // render the same card twice.
+  const ids = [...new Set(page.map(s => s.articleId as string))]
+  return { articles: await getArticlesByIds(ids), nextCursor }
 }
 
 // ── Documents from the Nyuchi API ────────────────────────────────────────────
