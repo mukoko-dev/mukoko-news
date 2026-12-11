@@ -12,8 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Topic pages stop timing out in the query planner** (#324, refs #325). `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
+- **The byline directory names its covering index** (`authorName_1_datePublished_-1_covering`, #324), so the planner stops trialling six plans before choosing the one it always chooses. A dropped index falls back to an unhinted read and logs it.
+
 ### Changed
 
+- **MongoDB connection pools are capped at 10 per client** (#324), with idle connections closed after a minute. Each Vercel function instance builds three clients, and the driver default of 100 per pool let a spike ask the shared cluster for far more connections than a page needs.
 - **A view no longer writes the article.** `POST /api/articles/[id]/view` makes one `_id`-only existence read and one upsert of `$inc: {views: 1}` into a daily rollup, `articleViewDaily` (`_id` `<articleId>:<YYYY-MM-DD>`). It used to make four round trips: read the article, insert one `articleViews` document per session per day, `$inc` `viewsCount` on the article document, and read the article again. Nothing in this app reads `articles.viewsCount`, which stops growing. The response keeps its shape (`success`, `views`) and adds `counted`. `views` is now today's count for the article.
 - **Bots are not counted.** Requests whose User-Agent is missing or plainly automated (crawlers, link unfurlers, headless browsers, HTTP libraries; `src/lib/bots.ts`) get `counted: false` without a database call. The per-IP rate limit is unchanged.
 - **View de-duplication moved to the browser.** The article page sends at most one view per article per tab (`sessionStorage`), in place of the per-session-per-day unique insert. The `mukoko_session` cookie is still set as the privacy page describes.

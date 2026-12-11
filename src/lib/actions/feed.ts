@@ -367,6 +367,8 @@ export interface TopicTimeline {
    * it) instead of claiming nothing was published.
    */
   ok: boolean
+  /** True when `total` is a floor: the read stopped at its limit, so there may be more. */
+  capped?: boolean
 }
 
 export async function getTopicTimelineAction(slug: string, days = 30): Promise<TopicTimeline> {

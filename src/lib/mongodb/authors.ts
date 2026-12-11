@@ -123,6 +123,21 @@ export interface BylineDirectory {
 }
 
 /**
+ * The index the byline directory reads, named so the planner does not race for it.
+ *
+ * `authorName_1_datePublished_-1_covering` holds every field the directory
+ * matches and groups on, so the read never touches an article document. The
+ * planner already picks it, but only after trying six candidates, and on a
+ * loaded cluster that trial is what ran into `maxTimeMS` (explain, 2026-12-11).
+ */
+export const BYLINE_DIRECTORY_INDEX = 'authorName_1_datePublished_-1_covering'
+
+function isMissingHintError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return /hint provided does not correspond to an existing index|bad hint/i.test(message)
+}
+
+/**
  * Every byline in the window, folded onto its slug.
  *
  * Fail-soft in the sense that it does not throw — but NOT silent: a failure
@@ -132,7 +147,7 @@ export interface BylineDirectory {
 export async function getBylineDirectory(): Promise<BylineDirectory> {
   try {
     const db = await getDb()
-    const rows = await db
+    const readDirectory = (hint?: string) => db
       .collection('articles')
       .aggregate<{ _id: string; articles: number; newsroomIds: (string | null)[] }>(
         [
@@ -157,9 +172,20 @@ export async function getBylineDirectory(): Promise<BylineDirectory> {
           { $sort: { articles: -1, _id: 1 } },
           { $limit: DIRECTORY_LIMIT },
         ],
-        { maxTimeMS: QUERY_MAX_TIME_MS }
+        hint ? { maxTimeMS: QUERY_MAX_TIME_MS, hint } : { maxTimeMS: QUERY_MAX_TIME_MS }
       )
       .toArray()
+
+    // A dropped or renamed index must cost speed, not the directory: read again
+    // unhinted, and say so, rather than publish an outage as "no bylines".
+    let rows: Awaited<ReturnType<typeof readDirectory>>
+    try {
+      rows = await readDirectory(BYLINE_DIRECTORY_INDEX)
+    } catch (err) {
+      if (!isMissingHintError(err)) throw err
+      console.error(`[authors] index ${BYLINE_DIRECTORY_INDEX} is missing; reading unhinted`, err)
+      rows = await readDirectory()
+    }
 
     // Fold the raw spellings onto their slugs. Ordered by article count above,
     // so the first spelling to reach a slug is the most-published one and
