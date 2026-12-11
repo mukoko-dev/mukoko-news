@@ -14,12 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Topic pages stop timing out in the query planner.** `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
-- **The byline directory names its covering index** (`authorName_1_datePublished_-1_covering`), so the planner stops trialling six plans before choosing the one it always chooses. A dropped index falls back to an unhinted read and logs it.
+- **Topic pages stop timing out in the query planner** (#324, refs #325). `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
+- **The byline directory names its covering index** (`authorName_1_datePublished_-1_covering`, #324), so the planner stops trialling six plans before choosing the one it always chooses. A dropped index falls back to an unhinted read and logs it.
 
 ### Changed
 
-- **MongoDB connection pools are capped at 10 per client**, with idle connections closed after a minute. Each Vercel function instance builds three clients, and the driver default of 100 per pool let a spike ask the shared cluster for far more connections than a page needs.
+- **MongoDB connection pools are capped at 10 per client** (#324), with idle connections closed after a minute. Each Vercel function instance builds three clients, and the driver default of 100 per pool let a spike ask the shared cluster for far more connections than a page needs.
 
 ## [4.84.0] - 2026-11-28
 
