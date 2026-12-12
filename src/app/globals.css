@@ -14,7 +14,7 @@
 
 :root {
   /* Design Tokens - Shared */
-  --charcoal: #0A0A0A;
+  --charcoal: #0E0D0C;
   --cream: #FAF9F5;
 
   /* Default to dark mode.
@@ -22,7 +22,7 @@
      Surfaces follow the Mzizi background scale (mzizi_get_tokens: backgrounds).
      The page is the MATTE base; the card sits BELOW it, nearer black, so a card
      reads as a well rather than a raised grey slab, and hover rows and menus
-     rise above both. This inverts the old order (bg #0A0A0A < surface #141414 <
+     rise above both. This inverts the old order (bg #0E0D0C < surface #141414 <
      elevated #1E1E1E), where every card was lighter than the page it sat on. */
   /* The full Mzizi background scale. Five steps were missing, which is why
      menus reused the hover-row colour, the share modal hand-rolled its own
@@ -161,7 +161,7 @@
   --surface: #131211;   /* Mzizi `surface` — the card / panel step (P7) */
   --elevated: #1E1D1A;     /* Mzizi `container` — hover rows, menus, raised chrome */
 
-  /* Text hierarchy - AAA compliant (7:1+ contrast on #0A0A0A) */
+  /* Text hierarchy - AAA compliant (7:1+ contrast on #0E0D0C) */
   /* APCA 3.0 AAA, measured on --surface (#050504) — the deepest surface text
      lands on. WCAG 2 ratio in brackets, the 7:1 floor the Mzizi checker applies.
        primary   #FFFFFF  Lc 107.9  [20.4:1]
