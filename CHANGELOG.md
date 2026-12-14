@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Floors for the org `audit` gate.** `cross-spawn` 7 is overridden to `>=7.1.2 <8` (7.0.6 -> 7.1.2, through `eslint`; GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f). `ws` 8 is overridden to `>=8.23.1 <9` (8.21.0 through `miniflare` and 8.22.0 through `@vitest/browser` -> 8.23.2; GHSA-37g9-w4hg-h9qr). `vite-plus` is `>=1.5.1` (1.3.0 -> 1.5.1; GHSA-5qr3-w62x-jmwx, GHSA-p79r-mf8q-r78h), which brings oxfmt 0.76.0, oxlint 1.91.0 and its own vitest 5.1.0; the app's vitest stays 4.1.12. `mongodb` is `>=7.9.0` (7.3.0 -> 7.9.0; GHSA-qmhq-mh7j-xr7c, GHSA-77w5-j825-v4qm, GHSA-c5cf-gf4q-92vj). The duplicate `nanoid` 3.3.18 collapsed onto 3.3.20, already in the tree and inside the existing override.
+
 ### Fixed
 
 - **Topic pages stop timing out in the query planner** (#324, refs #325). `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
