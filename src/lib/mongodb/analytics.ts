@@ -517,7 +517,10 @@ function buildMatch(query: NormalizedQuery): Filter<Document> {
  * This is the same move `insights.ts` made for the same reason on the same
  * collection; the console simply had not had it yet.
  */
-const TEXT_PATHS = ['headline', 'description', 'articleBodyProcessed']
+// Headline and description only. The article body is no longer in
+// `articles_text_search`: indexing every body was the largest part of the
+// search work on the shared cluster (scripts/ensure-search-indexes.mjs).
+const TEXT_PATHS = ['headline', 'description']
 
 type SearchIndexName = 'articles_text_search' | 'articles_insights'
 

@@ -902,7 +902,8 @@ export async function searchArticles(
             {
               text: {
                 query,
-                path: ['headline', 'description', 'articleBodyProcessed'],
+                // The body is not indexed (scripts/ensure-search-indexes.mjs).
+                path: ['headline', 'description'],
                 fuzzy: { maxEdits: 1, prefixLength: 3 },
               },
             },

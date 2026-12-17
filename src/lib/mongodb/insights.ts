@@ -65,8 +65,9 @@ const SEARCH_INDEX = 'articles_text_search'
  * The second, purpose-built index — the one that makes the enrichment panels
  * possible at all.
  *
- * `articles_text_search` maps what a reader SEARCHES: headline, description,
- * body, and the tokens a search can be filtered by. It does not map
+ * `articles_text_search` maps what a reader SEARCHES: headline, description
+ * (the body is no longer indexed, scripts/ensure-search-indexes.mjs), and the
+ * tokens a search can be filtered by. It does not map
  * `aiSentiment`, `aiKeywords` or `engagement.interest_categories`, and those
  * three are the whole of the sentiment, topics and category panels. Without a
  * mapping the only way to count them is to read every document, which on this
