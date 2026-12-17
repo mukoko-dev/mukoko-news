@@ -18,11 +18,8 @@ vi.mock('next/cache', () => ({
   unstable_cache: (fn: (...a: unknown[]) => unknown) => fn,
 }));
 
-import {
-  getAuthorPageAction,
-  resetDirectoryStateForTests,
-  type AuthorPageResult,
-} from '@/lib/actions/authors';
+import { getAuthorPageAction, type AuthorPageResult } from '@/lib/actions/authors';
+import { resetDirectoryStateForTests } from '@/lib/author-directory';
 
 /** Narrow to the served page, failing loudly rather than reading through a union. */
 function ok(result: AuthorPageResult): { page: NonNullable<Extract<AuthorPageResult, { status: 'ok' }>['page']> } {
