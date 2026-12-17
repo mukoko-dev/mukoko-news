@@ -42,23 +42,30 @@ type FeedRead = Parameters<typeof getArticles>[0] & object
  * One feed read: through the Servers API's `/v1/news/feed` when the gateway is
  * enabled, else the direct MongoDB read, never both (see `viaGateway`).
  *
- * Two shapes stay direct because the API does not serve them: `popular`, which
- * ranks a recent pool in this app, and a numbered page without a cursor.
+ * `latest` pages by cursor and `popular` (and `trending`, which this app has
+ * always ranked the same way) by page inside the API's 200-article pool. A
+ * numbered page of the latest feed without a cursor is answered as an empty
+ * last page on the gateway path: serving it would be a `skip` over the
+ * collection, no screen asks for one, and the cursor is the way through.
  */
 function readFeed(params: FeedRead) {
   const direct = () => getArticles(params)
-  const numbered = (params.page ?? 1) > 1 && !params.cursor
-  if (params.sort === 'popular' || params.sort === 'trending' || numbered) return direct()
+  const popular = params.sort === 'popular' || params.sort === 'trending'
+  const numberedLatest = !popular && (params.page ?? 1) > 1 && !params.cursor
   const categories = params.categories?.length ? params.categories : params.category ? [params.category] : undefined
   return viaGateway(
     'feed',
-    () =>
-      fetchFeed({
-        limit: params.limit ?? 20,
-        categories,
-        countries: params.countries,
-        cursor: params.cursor,
-      }),
+    async () =>
+      numberedLatest
+        ? { articles: [], total: null, nextCursor: null, hasMore: false }
+        : fetchFeed({
+            limit: params.limit ?? 20,
+            categories,
+            countries: params.countries,
+            cursor: params.cursor,
+            sort: popular ? 'popular' : 'latest',
+            page: params.page,
+          }),
     direct,
   )
 }
@@ -138,7 +145,7 @@ export async function getSectionedFeedAction(params: {
     })
 
   const [topResult, latestResult, categoryResult] = await Promise.all([
-    track('topStories', () => getArticles({ limit: 5, sort: 'popular', countries }), EMPTY_PAGE),
+    track('topStories', () => readFeed({ limit: 5, sort: 'popular', countries }), EMPTY_PAGE),
     track('latest', () => readFeed({ limit: 20, sort: 'latest', countries }), EMPTY_PAGE),
     // Fallback is `null`, not EMPTY_PAGE, so a failed category read falls through
     // to the existing "?? latest.slice(0, 10)" below. Returning an empty page

@@ -8,11 +8,12 @@
  * with the number of articles, and every Vercel instance shares one cache
  * instead of each running its own reads against MongoDB.
  *
- * Only the `latest` order is served there. `popular` ranks a recent pool in
- * this app and stays on the direct read for now.
- *
- * The cursor is the API's own and opaque to this app: it is returned to the
- * client as `nextCursor` and sent back unchanged. Throws on failure; the
+ * Two orders, each paged its own way. `latest` pages by the API's cursor,
+ * opaque to this app: it is returned to the client as `nextCursor` and sent
+ * back unchanged. `popular` is the newest 200 ranked by quality score at the
+ * API, as this app used to rank them itself, and pages by `page` inside that
+ * pool. A numbered page of the latest feed is not served: it would be a
+ * `skip`, whose cost grows with the page, and no screen asks for one. Throws on failure; the
  * caller decides what a failure renders.
  *
  * SERVER ONLY — see `./client`.
@@ -36,6 +37,7 @@ function bounded(values: readonly string[] | undefined, max: number, fold: (v: s
 
 interface FeedWire {
   data: unknown[]
+  total?: number | null
   sources?: unknown[]
   nextCursor?: string | null
   hasMore?: boolean
@@ -43,8 +45,8 @@ interface FeedWire {
 
 export interface FeedPage {
   articles: Article[]
-  /** The feed never counts; kept so the shape matches the direct read. */
-  total: null
+  /** The popular pool's size; null for the latest feed, which never counts. */
+  total: number | null
   nextCursor: string | null
   hasMore: boolean
 }
@@ -54,7 +56,10 @@ export async function fetchFeed(params: {
   categories?: readonly string[]
   countries?: readonly string[]
   cursor?: string
+  sort?: 'latest' | 'popular'
+  page?: number
 }): Promise<FeedPage> {
+  const popular = params.sort === 'popular'
   const limit = Math.min(Math.max(1, Math.trunc(params.limit) || 20), FEED_PAGE_MAX)
   const body = (await gatewayGet<unknown[]>(
     '/v1/news/feed',
@@ -62,7 +67,9 @@ export async function fetchFeed(params: {
       limit,
       category: bounded(params.categories, FEED_MAX_CATEGORIES, (v) => v.toLowerCase()),
       country: bounded(params.countries, FEED_MAX_COUNTRIES, (v) => v.toUpperCase()),
-      cursor: params.cursor,
+      sort: popular ? 'popular' : undefined,
+      page: popular && params.page && params.page > 1 ? Math.trunc(params.page) : undefined,
+      cursor: popular ? undefined : params.cursor,
     },
     // The API already caches for 30 s; a short data-cache life here keeps a
     // hot page from costing a round trip per render without serving it stale.
@@ -70,5 +77,9 @@ export async function fetchFeed(params: {
   )) as unknown as FeedWire
   const articles = articlesFromApi(Array.isArray(body.data) ? body.data : [], body.sources ?? [])
   const nextCursor = typeof body.nextCursor === 'string' && body.nextCursor ? body.nextCursor : null
+  if (popular) {
+    const total = typeof body.total === 'number' ? body.total : null
+    return { articles, total, nextCursor: null, hasMore: Boolean(body.hasMore) }
+  }
   return { articles, total: null, nextCursor, hasMore: Boolean(body.hasMore) && nextCursor !== null }
 }

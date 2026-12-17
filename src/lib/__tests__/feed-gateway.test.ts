@@ -95,11 +95,24 @@ describe('getArticlesAction through the Servers API', () => {
     expect(getArticles).not.toHaveBeenCalled()
   })
 
-  it('popular stays on the direct read, which the API does not serve', async () => {
+  it('popular reads the ranked pool at the API, paged by page number', async () => {
     configure()
-    await (await action())({ limit: 5, sort: 'popular' })
+    mockFetch.mockResolvedValueOnce(Response.json({ ...PAGE, nextCursor: null, hasMore: true, total: 200 }))
+    const page = await (await action())({ limit: 5, sort: 'popular', page: 2 })
+    expect(mockFetch.mock.calls[0][0]).toBe('https://api.nyuchiservers.com/v1/news/feed?limit=5&sort=popular&page=2')
+    expect(page.total).toBe(200)
+    expect(page.nextCursor).toBeNull()
+    expect(page.hasMore).toBe(true)
+    expect(getArticles).not.toHaveBeenCalled()
+  })
+
+  it('a numbered page of the latest feed is an empty last page, not a skip', async () => {
+    configure()
+    const page = await (await action())({ limit: 20, page: 3 })
+    expect(page.articles).toEqual([])
+    expect(page.hasMore).toBe(false)
     expect(mockFetch).not.toHaveBeenCalled()
-    expect(getArticles).toHaveBeenCalledOnce()
+    expect(getArticles).not.toHaveBeenCalled()
   })
 
   it('without the key nothing changes: the direct read runs', async () => {
