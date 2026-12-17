@@ -390,6 +390,50 @@ const POPULAR_CANDIDATE_POOL = 200
  */
 export const FEED_INDEX = 'status_1_datePublished_-1'
 
+/**
+ * The index a category-filtered feed reads: `{engagement.interest_categories: 1,
+ * datePublished: -1}`.
+ *
+ * FEED_INDEX walks EVERY article newest-first and tests each one for the
+ * category, so a reader whose categories are rare pays for a walk through the
+ * whole corpus before the page fills. Measured 2026-12-17 on the live cluster
+ * (789k articles, 14 GB): Performance Advisor ranked that walk the heaviest read
+ * on the cluster. With the category leading and the date second, an equality on
+ * one category streams in date order and stops at the page limit, however many
+ * articles the collection holds, and an `$in` of several merges those streams.
+ *
+ * That only works because the filter is an exact match. A case-insensitive
+ * regex, which this read used before, cannot seek an index; enrichment writes
+ * `interest_categories` as lowercase slugs from a closed set of 40
+ * (mukoko-ingestion-pipeline `assembleCategories`), so the regex bought nothing.
+ */
+export const CATEGORY_FEED_INDEX = 'interestCategories_datePublished'
+
+/** Lowercase, trimmed category slugs, de-duplicated, empties dropped. */
+export function normaliseCategorySlugs(values: readonly string[]): string[] {
+  const out = new Set<string>()
+  for (const v of values) {
+    const slug = typeof v === 'string' ? v.trim().toLowerCase() : ''
+    if (slug) out.add(slug)
+  }
+  return [...out]
+}
+
+/**
+ * The exact spellings a topic slug is stored under.
+ *
+ * Enriched articles carry tag slugs (`zimbabwe-elections`). Articles enrichment
+ * has not reached yet carry the feed's own category string (`Top Stories`,
+ * `Business`). Listing the few spellings a slug can take keeps the read an
+ * equality on an index instead of a case-insensitive regex, which cannot seek
+ * one and turned every topic page into a walk through the last 30 days.
+ */
+export function topicSpellings(slug: string): string[] {
+  const spaced = slug.replace(/-/g, ' ')
+  const title = spaced.replace(/\b\p{L}/gu, (c) => c.toUpperCase())
+  return [...new Set([slug, spaced, title, spaced.toUpperCase()])]
+}
+
 /** A hint naming an index that no longer exists fails the query outright. */
 function isMissingHintError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err)
@@ -406,14 +450,15 @@ async function findFeed<T>(
   col: Collection<MongoArticle>,
   filter: Filter<MongoArticle>,
   shape: (cursor: FindCursor<MongoArticle>) => FindCursor<MongoArticle>,
+  index: string = FEED_INDEX,
 ): Promise<T[]> {
   try {
     return (await shape(
-      col.find(filter, { projection: LIST_PROJECTION }).hint(FEED_INDEX),
+      col.find(filter, { projection: LIST_PROJECTION }).hint(index),
     ).toArray()) as unknown as T[]
   } catch (err) {
     if (!isMissingHintError(err)) throw err
-    console.error(`[articles] feed index ${FEED_INDEX} is missing; reading unhinted`, err)
+    console.error(`[articles] feed index ${index} is missing; reading unhinted`, err)
     return (await shape(
       col.find(filter, { projection: LIST_PROJECTION }),
     ).toArray()) as unknown as T[]
@@ -510,14 +555,14 @@ export async function getArticles(params: {
   // hardcode to "general", so filtering on it returned everything-or-nothing and
   // never matched a real category the nav surfaced. Case-insensitive so a nav
   // slug matches regardless of how enrichment cased it.
-  const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  if (categories?.length) {
-    filter['engagement.interest_categories'] = {
-      $in: categories.map(c => new RegExp(`^${escapeRegex(c)}$`, 'i')),
-    } as never
-  } else if (category) {
-    filter['engagement.interest_categories'] = new RegExp(`^${escapeRegex(category)}$`, 'i') as never
+  const categorySlugs = normaliseCategorySlugs(categories?.length ? categories : category ? [category] : [])
+  if (categorySlugs.length === 1) {
+    filter['engagement.interest_categories'] = categorySlugs[0] as never
+  } else if (categorySlugs.length > 1) {
+    filter['engagement.interest_categories'] = { $in: categorySlugs } as never
   }
+  // A category feed seeks the category index; every other feed walks FEED_INDEX.
+  const feedIndex = categorySlugs.length ? CATEGORY_FEED_INDEX : FEED_INDEX
   if (countries?.length) {
     const sources = await db.collection<MongoFeedSource>('feedSources')
       .find({ countryCode: { $in: countries } }, { projection: { _id: 1 } })
@@ -549,8 +594,11 @@ export async function getArticles(params: {
   // `popular`: read a recent pool on the index, rank it here. See
   // POPULAR_CANDIDATE_POOL for why this is not a MongoDB sort.
   if (isPopular) {
-    const pool = await findFeed<MongoArticle>(col, filter, (c) =>
-      c.sort({ datePublished: -1 }).limit(POPULAR_CANDIDATE_POOL).maxTimeMS(QUERY_MAX_TIME_MS),
+    const pool = await findFeed<MongoArticle>(
+      col,
+      filter,
+      (c) => c.sort({ datePublished: -1 }).limit(POPULAR_CANDIDATE_POOL).maxTimeMS(QUERY_MAX_TIME_MS),
+      feedIndex,
     )
 
     pool.sort((a, b) => {
@@ -599,8 +647,11 @@ export async function getArticles(params: {
 
   // Fetch one more than asked for. Its presence answers "is there another page"
   // exactly, with no count at all — the cheap half of the TikTok-style feed.
-  const docs = await findFeed<MongoArticle>(col, filter, (c) =>
-    c.sort(sortField as never).skip(skip).limit(limit + 1).maxTimeMS(QUERY_MAX_TIME_MS),
+  const docs = await findFeed<MongoArticle>(
+    col,
+    filter,
+    (c) => c.sort(sortField as never).skip(skip).limit(limit + 1).maxTimeMS(QUERY_MAX_TIME_MS),
+    feedIndex,
   )
 
   const hasMore = docs.length > limit
@@ -1062,46 +1113,47 @@ export async function getTopicTimeline(
   const days = clampInt(params.days, 1, 90, 30)
   const limit = clampInt(params.limit, 1, MAX_LIMIT, 100)
 
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  // A slug like "zimbabwe-elections" should also match the tag/keyword name
-  // form "zimbabwe elections" regardless of how enrichment cased it.
-  const slugRe = new RegExp(`^${esc(slug)}$`, 'i')
-  const nameRe = new RegExp(`^${esc(slug.replace(/-/g, ' '))}$`, 'i')
+  // Exact spellings, not a case-insensitive regex: see `topicSpellings`.
+  const spellings = topicSpellings(slug)
 
   const since = new Date(Date.now() - days * 86_400_000)
   const filter: Filter<MongoArticle> = {
     status: { $ne: 'rejected' },
     moderationStatus: { $ne: 'removed' },
     datePublished: { $gte: since },
+    // Every branch is an exact match on a field an index leads with
+    // (`tags_datePublished`, `tagSlug_…`, `tagName_…`, CATEGORY_FEED_INDEX), so
+    // the planner can answer the `$or` with one index scan per branch. A single
+    // branch with no index would turn the whole `$or` back into a scan.
+    //
+    // Before 2026-12-17 every branch was a case-insensitive regex, which cannot
+    // seek an index, so the only plan was a hinted walk of every article in the
+    // window, fetching each 20 KB document to test it: for a rare topic, the
+    // whole 30 days. The `aiKeywords` branch is gone: it had no index, and
+    // enrichment writes tags as slugs made from those same keywords
+    // (mukoko-ingestion-pipeline `assembleTags`).
     $or: [
       // engagement.tags elements are plain slugs/names or {slug, name} objects
-      { 'engagement.tags': { $in: [slugRe, nameRe] } },
-      { 'engagement.tags.slug': slugRe },
-      { 'engagement.tags.name': nameRe },
-      { 'engagement.interest_categories': slugRe },
-      { aiKeywords: { $in: [slugRe, nameRe] } },
+      { 'engagement.tags': { $in: spellings } },
+      { 'engagement.tags.slug': slug },
+      { 'engagement.tags.name': { $in: spellings } },
+      { 'engagement.interest_categories': slug },
     ] as never,
   }
 
   const col = db.collection<MongoArticle>('articles')
 
-  // Hinted, like every other feed read (see FEED_INDEX), and with no count.
-  //
-  // The `$or` has branches no index carries (plain-string tags, aiKeywords), so
-  // the only usable plan is the newest-first walk of the date index. Left
-  // unhinted, the planner still races every candidate index first, and on a
-  // loaded cluster that race alone outlives `maxTimeMS`: this read was the
-  // largest error group on Vercel ("error while multiplanner was selecting best
-  // plan"), and on 2026-12-11 a bare `explain` of it did not return in 60s.
-  //
-  // The parallel `countDocuments` was a second pass over the WHOLE window, and
-  // because every tag test needs the document, it fetched every article in the
-  // last `days` days (the bodies and embedding included, before projection) just
-  // to print a number. The page shows how many reports it found, so the total is
-  // now the length of what was read: exact below `limit`, and a floor at it.
-  const docs = await findFeed<MongoArticle>(col, filter, (c) =>
-    c.sort({ datePublished: -1 } as never).limit(limit).maxTimeMS(QUERY_MAX_TIME_MS),
-  )
+  // Unhinted on purpose: a hint names ONE index, and an `$or` over four fields
+  // needs one per branch. With an equality leading each branch's index there is
+  // nothing for the planner to race. No count: the page shows how many reports it
+  // found, which is the length of what was read, exact below `limit` and a floor
+  // at it.
+  const docs = (await col
+    .find(filter, { projection: LIST_PROJECTION })
+    .sort({ datePublished: -1 } as never)
+    .limit(limit)
+    .maxTimeMS(QUERY_MAX_TIME_MS)
+    .toArray()) as unknown as MongoArticle[]
 
   const sourceIds = [...new Set(docs.map(d => d.feedSourceId))]
   const sources = await db.collection<MongoFeedSource>('feedSources')

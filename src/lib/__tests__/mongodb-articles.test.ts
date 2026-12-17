@@ -369,40 +369,52 @@ describe('getArticles (latest)', () => {
   });
 
   describe('filters', () => {
-    it('filters on the AI-classified categories, case-insensitively and anchored', async () => {
-      // Anchoring matters: an unanchored regex makes "health" match
-      // "mental-health" and "public-health", so a nav tab returns a superset of
-      // its own category.
+    it('filters on the AI-classified categories by exact, lowercased slug', async () => {
+      // An exact match seeks the category index; a case-insensitive regex
+      // cannot, and walked the whole corpus for a rare category (2026-12-17).
+      // Exact also cannot match "mental-health" for "health".
       const articles = collectionStub({ find: [[articleDoc()]] });
       useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
-      await getArticles({ category: 'health' });
+      await getArticles({ category: ' Health ' });
 
-      const filter = articles.findCalls[0].filter as Record<string, RegExp>;
-      expect(filter['engagement.interest_categories']).toEqual(/^health$/i);
+      const filter = articles.findCalls[0].filter as Record<string, unknown>;
+      expect(filter['engagement.interest_categories']).toBe('health');
       expect(filter).not.toHaveProperty('articleSection');
     });
 
-    it('escapes regex metacharacters in a caller-supplied category', async () => {
-      // These slugs arrive from the query string. An unescaped `.*` would match
-      // every category, and a `(` would throw a SyntaxError at request time.
+    it('treats a caller-supplied category as a literal, never a pattern', async () => {
+      // These slugs arrive from the query string. As a literal, `.*` matches
+      // nothing but itself, and nothing can throw at request time.
       const articles = collectionStub({ find: [[articleDoc()]] });
       useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
       await getArticles({ category: 'a.*b(' });
 
-      const filter = articles.findCalls[0].filter as Record<string, RegExp>;
-      expect(filter['engagement.interest_categories'].source).toBe('^a\\.\\*b\\($');
+      const filter = articles.findCalls[0].filter as Record<string, unknown>;
+      expect(filter['engagement.interest_categories']).toBe('a.*b(');
     });
 
     it('prefers the multi-category filter over the single one', async () => {
       const articles = collectionStub({ find: [[articleDoc()]] });
       useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
-      await getArticles({ categories: ['health', 'sport'], category: 'ignored' });
+      await getArticles({ categories: ['health', 'Sport', 'health'], category: 'ignored' });
 
-      const filter = articles.findCalls[0].filter as Record<string, { $in: RegExp[] }>;
-      expect(filter['engagement.interest_categories'].$in).toEqual([/^health$/i, /^sport$/i]);
+      const filter = articles.findCalls[0].filter as Record<string, { $in: string[] }>;
+      expect(filter['engagement.interest_categories'].$in).toEqual(['health', 'sport']);
+    });
+
+    it('seeks the category index for a category feed, and the date index otherwise', async () => {
+      const withCategory = collectionStub({ find: [[articleDoc()]] });
+      useDb({ articles: withCategory, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+      await getArticles({ categories: ['health'] });
+      expect(withCategory.findCalls[0].hint).toBe('interestCategories_datePublished');
+
+      const plain = collectionStub({ find: [[articleDoc()]] });
+      useDb({ articles: plain, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+      await getArticles({});
+      expect(plain.findCalls[0].hint).toBe('status_1_datePublished_-1');
     });
 
     it('resolves a country filter through feedSources rather than guessing', async () => {
@@ -904,12 +916,15 @@ describe('getTopicTimeline', () => {
       'engagement.tags.slug',
       'engagement.tags.name',
       'engagement.interest_categories',
-      'aiKeywords',
     ]);
-    // The hyphenated slug and its spaced name form are both accepted.
-    expect((filter.$or[0] as { 'engagement.tags': { $in: RegExp[] } })['engagement.tags'].$in).toEqual(
-      [/^zimbabwe-elections$/i, /^zimbabwe elections$/i]
-    );
+    // The slug and the spellings a feed's own category takes, all exact, so
+    // every branch can seek its index.
+    expect((filter.$or[0] as { 'engagement.tags': { $in: string[] } })['engagement.tags'].$in).toEqual([
+      'zimbabwe-elections',
+      'zimbabwe elections',
+      'Zimbabwe Elections',
+      'ZIMBABWE ELECTIONS',
+    ]);
     // The total is what was read, not a second pass over the window.
     expect(result.total).toBe(1);
     expect(result.capped).toBe(false);
@@ -927,16 +942,15 @@ describe('getTopicTimeline', () => {
     expect(articles.countDocuments).not.toHaveBeenCalled();
   });
 
-  it('hints the newest-first index, so the planner does not race candidates', async () => {
-    // Unhinted, this read was the largest error group on Vercel: "error while
-    // multiplanner was selecting best plan", and a bare explain of it did not
-    // return in 60s on the live cluster (2026-12-11).
+  it('does not hint the date walk, so each branch can use its own index', async () => {
+    // The date-index hint forced a walk of every article in the window; with
+    // exact matches, one index scan per `$or` branch is the cheap plan.
     const articles = collectionStub({ find: [[articleDoc()]] });
     useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
     await getTopicTimeline('zimbabwe-elections');
 
-    expect(articles.findCalls[0].hint).toBe('status_1_datePublished_-1');
+    expect(articles.findCalls[0].hint).toBeUndefined();
   });
 
   it('says the total is a floor when the read stopped at its limit', async () => {
@@ -950,16 +964,16 @@ describe('getTopicTimeline', () => {
     expect(result.capped).toBe(true);
   });
 
-  it('escapes a hostile slug before it becomes a regex', async () => {
+  it('matches a hostile slug literally, never as a pattern', async () => {
     const articles = collectionStub({ find: [[]], count: 0 });
     useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
 
     await getTopicTimeline('a.*b');
 
     const filter = articles.findCalls[0].filter as {
-      $or: Array<{ 'engagement.tags.slug'?: RegExp }>;
+      $or: Array<{ 'engagement.tags.slug'?: unknown }>;
     };
-    expect(filter.$or[1]['engagement.tags.slug']?.source).toBe('^a\\.\\*b$');
+    expect(filter.$or[1]['engagement.tags.slug']).toBe('a.*b');
   });
 });
 

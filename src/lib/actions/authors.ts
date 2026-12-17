@@ -45,7 +45,7 @@ class DirectoryUnavailableError extends Error {
   }
 }
 
-const loadDirectory = unstable_cache(
+const loadDirectoryCached = unstable_cache(
   async (): Promise<BylineIdentity[]> => {
     const { ok, bylines } = await getBylineDirectory()
     if (!ok) throw new DirectoryUnavailableError()
@@ -54,6 +54,46 @@ const loadDirectory = unstable_cache(
   ['byline-directory'],
   { revalidate: DIRECTORY_TTL_SECONDS, tags: ['authors'] }
 )
+
+/**
+ * After a failed directory read, how long this instance waits before reading again.
+ *
+ * The directory is one aggregation over every article in the last year (665k
+ * index keys, 7 to 9 seconds on the live cluster on 2026-12-17). When it times
+ * out, `unstable_cache` keeps nothing, so the next author page runs it again,
+ * and the one after that: the slow log showed it twice inside 28 seconds while
+ * MongoDB was warning that the cluster was overwhelmed. Each retry made the next
+ * one slower. Waiting a minute between tries, and answering from the last good
+ * directory meanwhile, turns a storm of identical scans into one per minute per
+ * instance at most.
+ */
+const DIRECTORY_RETRY_AFTER_MS = 60_000
+
+let lastGoodDirectory: BylineIdentity[] | null = null
+let directoryFailedAt = 0
+
+/** For tests: forget the last good directory and the last failure. */
+export function resetDirectoryStateForTests(): void {
+  lastGoodDirectory = null
+  directoryFailedAt = 0
+}
+
+async function loadDirectory(): Promise<BylineIdentity[]> {
+  if (directoryFailedAt && Date.now() - directoryFailedAt < DIRECTORY_RETRY_AFTER_MS) {
+    if (lastGoodDirectory) return lastGoodDirectory
+    throw new DirectoryUnavailableError()
+  }
+  try {
+    const bylines = await loadDirectoryCached()
+    lastGoodDirectory = bylines
+    directoryFailedAt = 0
+    return bylines
+  } catch (error) {
+    directoryFailedAt = Date.now()
+    if (lastGoodDirectory) return lastGoodDirectory
+    throw error
+  }
+}
 
 /** `feedSources._id` → the feed's own name, for labelling the sources panel. */
 const loadSourceNames = unstable_cache(

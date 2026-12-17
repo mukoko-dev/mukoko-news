@@ -18,7 +18,11 @@ vi.mock('next/cache', () => ({
   unstable_cache: (fn: (...a: unknown[]) => unknown) => fn,
 }));
 
-import { getAuthorPageAction, type AuthorPageResult } from '@/lib/actions/authors';
+import {
+  getAuthorPageAction,
+  resetDirectoryStateForTests,
+  type AuthorPageResult,
+} from '@/lib/actions/authors';
 
 /** Narrow to the served page, failing loudly rather than reading through a union. */
 function ok(result: AuthorPageResult): { page: NonNullable<Extract<AuthorPageResult, { status: 'ok' }>['page']> } {
@@ -69,6 +73,7 @@ const EMPTY_PROFILE = {
 describe('getAuthorPageAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDirectoryStateForTests();
     mockDirectory.mockResolvedValue({ ok: true, bylines: [PERSON, DESK] });
     mockProfile.mockResolvedValue(EMPTY_PROFILE);
     mockSources.mockResolvedValue([{ id: 'src-joy-news', name: 'Joy News' }]);

@@ -13,9 +13,14 @@ export const MONGO_CLIENT_OPTIONS: MongoClientOptions = {
   // clients from these options (news, identity, entity). The driver default of
   // 100 connections per pool lets a traffic spike ask the shared cluster
   // for far more connections than one page needs. A page makes a handful of
-  // reads, so 10 is headroom, and an idle connection is let go after a minute
-  // instead of pinning a server slot between invocations.
-  maxPoolSize: 10,
+  // reads, and an idle connection is let go after a minute instead of pinning a
+  // server slot between invocations.
+  //
+  // 5, not 10 (2026-12-17): the cluster is an M10, and three clients per warm
+  // function instance at 10 each let a burst of instances ask it for hundreds of
+  // connections it has to hold open. A page's reads run a few at a time, so 5
+  // still leaves room, and a burst now asks for half as many.
+  maxPoolSize: 5,
   maxIdleTimeMS: 60_000,
 }
 
