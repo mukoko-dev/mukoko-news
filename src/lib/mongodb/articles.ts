@@ -392,7 +392,10 @@ export const FEED_INDEX = 'status_1_datePublished_-1'
 
 /**
  * The index a category-filtered feed reads: `{engagement.interest_categories: 1,
- * datePublished: -1}`.
+ * datePublished: -1, status: 1, moderationStatus: 1}` (see
+ * scripts/ensure-engagement-indexes.mjs). status and moderationStatus follow the
+ * date because the public filter is `$ne`: ahead of the date they would break the
+ * index's date order and force an in-memory sort of the whole category.
  *
  * FEED_INDEX walks EVERY article newest-first and tests each one for the
  * category, so a reader whose categories are rare pays for a walk through the
