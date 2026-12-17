@@ -1,4 +1,4 @@
-// Ensures the indexes the like/save Route Handlers depend on.
+// Ensures the indexes the like/save Route Handlers and the article feeds depend on.
 //
 // ⚠️ NOT RUN BY ANY BUILD, HOOK OR CI JOB. Running it with --apply against the
 // live cluster needs the owner's sign-off: building an index on a large
@@ -11,6 +11,15 @@
 //     inserts a second row instead of being a no-op.
 //   - The publisher dashboard (news gateway) sums articleViewDaily.views by
 //     articleId, so the rollup needs articleId as an index prefix.
+//   - Category feeds and topic pages match an exact slug, then read newest
+//     first. The indexes on `articles` lead with that slug and go straight to
+//     datePublished, so a page streams in date order from the index. status and
+//     moderationStatus come after the date, not before it: the public filter is
+//     `$ne`, and a `$ne` key ahead of the sort key would force an in-memory sort
+//     of every article in the category. (The older `interestCategories_status_
+//     moderation_datePublished` has exactly that problem for this filter.)
+//     These are large builds on the biggest collection: prefer Atlas's rolling
+//     index build, one member at a time, over --apply against the primary.
 //   - The saved list pages by (sessionId, createdAt, _id), and the bounded
 //     claim of legacy cookie rows reads by sessionId. Both need sessionId as
 //     an index prefix, which {articleId, sessionId} is not.
@@ -62,6 +71,20 @@ const PLAN = [
     collection: "articleViewDaily",
     key: { articleId: 1 },
     options: { name: "articleId_1" },
+  },
+  {
+    // Category feeds (CATEGORY_FEED_INDEX in src/lib/mongodb/articles.ts) and
+    // the topic page's category branch.
+    collection: "articles",
+    key: { "engagement.interest_categories": 1, datePublished: -1, status: 1, moderationStatus: 1 },
+    options: { name: "interestCategories_datePublished" },
+  },
+  {
+    // The topic page's plain-tag branch. Enrichment writes tags as lowercase
+    // slug strings; without this index that `$or` branch is a collection scan.
+    collection: "articles",
+    key: { "engagement.tags": 1, datePublished: -1, status: 1, moderationStatus: 1 },
+    options: { name: "tags_datePublished" },
   },
 ];
 

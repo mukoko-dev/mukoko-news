@@ -4,7 +4,6 @@ import { unstable_cache } from 'next/cache'
 
 import {
   getAuthorProfile,
-  getBylineDirectory,
   type AuthorFacet,
   type AuthorProfile,
   type BylineIdentity,
@@ -12,6 +11,7 @@ import {
 import { getPublisherOrganizationMap } from '@/lib/mongodb/organizations'
 import { getSources } from '@/lib/mongodb/sources'
 import { authorSlug } from '@/lib/author-identity'
+import { loadDirectory } from '@/lib/author-directory'
 
 /**
  * How long the byline directory and the two name catalogues are reused.
@@ -27,33 +27,6 @@ const DIRECTORY_TTL_SECONDS = 3600
 /** How many chips each classification panel shows once variants are merged. */
 const TAG_CHIP_LIMIT = 12
 const CATEGORY_CHIP_LIMIT = 8
-
-/**
- * Thrown past `unstable_cache` when the directory read failed.
- *
- * This is the whole reason the cached function is a wrapper rather than
- * `getBylineDirectory` itself. `unstable_cache` memoises a RESOLVED value for
- * the full hour and stores nothing for a rejection — so returning the failed
- * read's empty list here would pin "this platform has no bylines" in front of
- * every author page until the TTL expired, turning one 15-second timeout into a
- * one-hour outage. Rejecting keeps the failure to the request that hit it.
- */
-class DirectoryUnavailableError extends Error {
-  constructor() {
-    super('byline directory read failed')
-    this.name = 'DirectoryUnavailableError'
-  }
-}
-
-const loadDirectory = unstable_cache(
-  async (): Promise<BylineIdentity[]> => {
-    const { ok, bylines } = await getBylineDirectory()
-    if (!ok) throw new DirectoryUnavailableError()
-    return bylines
-  },
-  ['byline-directory'],
-  { revalidate: DIRECTORY_TTL_SECONDS, tags: ['authors'] }
-)
 
 /** `feedSources._id` → the feed's own name, for labelling the sources panel. */
 const loadSourceNames = unstable_cache(

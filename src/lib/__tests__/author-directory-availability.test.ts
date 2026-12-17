@@ -165,9 +165,30 @@ describe('a byline page over an unreachable corpus', () => {
       status: 'unavailable',
     });
 
-    const second = await getAuthorPageAction('abubakar-ibrahim');
-    expect(second.status).toBe('ok');
-    expect(articles.aggregateCalls.length).toBeGreaterThan(1);
+    // A minute later (past the retry wait), the next page re-queries and recovers.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+    try {
+      const second = await getAuthorPageAction('abubakar-ibrahim');
+      expect(second.status).toBe('ok');
+      expect(articles.aggregateCalls.length).toBeGreaterThan(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('does not re-run a failed directory read for every page inside the retry wait', async () => {
+    // The storm this stops: each author page re-running a 9-second scan of a
+    // year of articles while the first one is still timing out (2026-12-17).
+    const articles = withArticles({ aggregate: [TIMEOUT, BYLINE_ROWS, FACET] });
+    const getAuthorPageAction = await loadAction();
+
+    await getAuthorPageAction('abubakar-ibrahim');
+    const callsAfterFailure = articles.aggregateCalls.length;
+
+    const again = await getAuthorPageAction('abubakar-ibrahim');
+    expect(again).toEqual({ status: 'unavailable' });
+    expect(articles.aggregateCalls.length).toBe(callsAfterFailure);
   });
 
   it('still caches a directory read that succeeded', async () => {
