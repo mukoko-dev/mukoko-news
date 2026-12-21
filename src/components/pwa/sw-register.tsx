@@ -58,6 +58,13 @@ export async function requestIncomingVersion(
   return new Promise((resolve) => {
     let settled = false;
     const container = navigator.serviceWorker;
+    // Tests (and a page that lost the API) can tear the container down while
+    // this ask is in flight. Resolving null keeps the banner on its fallback
+    // line instead of throwing from addEventListener.
+    if (!container) {
+      resolve(null);
+      return;
+    }
     const finish = (value: string | null) => {
       if (settled) return;
       settled = true;
