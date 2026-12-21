@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — article cards switch on by themselves (2026-12-21)
+
+- **No `ARTICLE_CARDS_READS` setting any more** (refs #330). Lists read `articleCards` once the data says the cards can be trusted: the backfill-complete marker exists in `news.pipelineState` (`article-cards-backfill`) and the card follower's heartbeat (`article-cards-resume.updatedAt`) is under 15 minutes old. If either is missing, or the check fails, lists read `articles` as before. The answer is cached per instance for a minute, so the check is one small `_id` read a minute. Search, vector search and the article page still read `articles`.
+
 ### Fixed
 
 - **Topic pages stop timing out in the query planner** (#324, refs #325). `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
