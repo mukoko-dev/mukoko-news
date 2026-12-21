@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Floors for the org `audit` gate.** `cross-spawn` 7 is overridden to `>=7.1.2 <8` (7.0.6 -> 7.1.2, through `eslint`; GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f). `ws` 8 is overridden to `>=8.23.0 <9` (8.21.0 through `miniflare` and 8.22.0 through `@vitest/browser`; GHSA-37g9-w4hg-h9qr). `vite-plus` is `>=1.5.1` (1.3.0 -> 1.5.1; GHSA-5qr3-w62x-jmwx, GHSA-p79r-mf8q-r78h, GHSA-p4f5-76q4-ffq7). `vite` is `>=7.3.8` (7.3.7 -> 7.3.8; GHSA-p4f5-76q4-ffq7). `mongodb` is `>=7.9.0` (7.3.0 -> 7.9.0; GHSA-qmhq-mh7j-xr7c, GHSA-77w5-j825-v4qm, GHSA-c5cf-gf4q-92vj).
+- **Floors for the org `audit` gate.** `cross-spawn` 7 is overridden to `>=7.1.2 <8` (7.0.6 -> 7.1.2, through `eslint`; GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f). `ws` 8 is overridden to `>=8.23.0 <9` (8.21.0 -> 8.23.1, through `miniflare`; GHSA-37g9-w4hg-h9qr). The `vite`, `vite-plus` and `mongodb` floors this fix first carried already landed on `main` with the combined Dependabot update (#340).
 
 ### Fixed
 
@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Article lists can read slim article cards** (refs #330). With `ARTICLE_CARDS_READS=on`, the feed, topic timeline, related (non-vector), NewsBytes and saved-article lists read `articleCards` instead of `articles`. A card is the article without its bodies and embedding, so MongoDB stops fetching them for every list row (`LIST_PROJECTION` only drops them after the fetch). Search, vector search and the article page still read `articles`. Off by default: the cards are written by a change-stream follower outside this app, and the switch waits until that runs and its backfill is checked.
 - `scripts/ensure-engagement-indexes.mjs` also ensures `articleViewDaily {articleId: 1}` (`articleId_1`), which the publisher dashboard sums by. The index was built on the live cluster on 2026-12-11, so a run reports it present. Refs #329.
 - `scripts/ensure-engagement-indexes.mjs`: reports, and with `--apply` creates, the unique `{articleId, sessionId}` indexes on `articleLikes` and `articleSaves` and the `sessionId`-prefixed indexes the saved list and the claim read by. It is not run by any build or CI job; duplicates must be removed first, and running it on the live cluster needs owner sign-off.
 
