@@ -12,10 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **Article lists can read slim article cards** (refs #330). With `ARTICLE_CARDS_READS=on`, the feed, topic timeline, related (non-vector), NewsBytes and saved-article lists read `articleCards` instead of `articles`. A card is the article without its bodies and embedding, so MongoDB stops fetching them for every list row (`LIST_PROJECTION` only drops them after the fetch). Search, vector search and the article page still read `articles`. Off by default: the cards are written by a change-stream follower outside this app, and the switch waits until that runs and its backfill is checked.
-
 ### Fixed
 
 - **Topic pages stop timing out in the query planner** (#324, refs #325). `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
@@ -39,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Article lists can read slim article cards** (refs #330). With `ARTICLE_CARDS_READS=on`, the feed, topic timeline, related (non-vector), NewsBytes and saved-article lists read `articleCards` instead of `articles`. A card is the article without its bodies and embedding, so MongoDB stops fetching them for every list row (`LIST_PROJECTION` only drops them after the fetch). Search, vector search and the article page still read `articles`. Off by default: the cards are written by a change-stream follower outside this app, and the switch waits until that runs and its backfill is checked.
 - `scripts/ensure-engagement-indexes.mjs` also ensures `articleViewDaily {articleId: 1}` (`articleId_1`), which the publisher dashboard sums by. The index was built on the live cluster on 2026-12-11, so a run reports it present. Refs #329.
 - `scripts/ensure-engagement-indexes.mjs`: reports, and with `--apply` creates, the unique `{articleId, sessionId}` indexes on `articleLikes` and `articleSaves` and the `sessionId`-prefixed indexes the saved list and the claim read by. It is not run by any build or CI job; duplicates must be removed first, and running it on the live cluster needs owner sign-off.
 
