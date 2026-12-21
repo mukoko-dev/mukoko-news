@@ -269,6 +269,28 @@ function resolveKeywords(doc: MongoArticle): Article['keywords'] {
  * The single-article reads (`getArticleById`, `getArticleBySlug`) deliberately do
  * NOT use this — that is the one page that needs the body.
  */
+/**
+ * Where the list reads come from: `articles`, or `articleCards` when
+ * `ARTICLE_CARDS_READS=on` (scale step 12, mukoko-dev/mukoko-news#330).
+ *
+ * A card is the article document without the four fields `LIST_PROJECTION`
+ * drops. `LIST_PROJECTION` alone cannot stop MongoDB fetching those fields: the
+ * FETCH stage reads the whole document and projects afterwards, so a 20-card
+ * feed still pulls 20 bodies and 20 embeddings into the cluster's memory.
+ * Cards are written by a follower of the `articles` change stream, outside
+ * this app, so the switch stays off until that follower runs and its backfill
+ * is checked.
+ *
+ * Only plain `find` list reads switch. Atlas Search and Vector Search read
+ * `articles` (their indexes live there), and so does every single-article
+ * read, which is the one page that needs the body.
+ */
+export const ARTICLE_CARDS_COLLECTION = 'articleCards'
+
+export function listCollectionName(): 'articles' | typeof ARTICLE_CARDS_COLLECTION {
+  return process.env.ARTICLE_CARDS_READS === 'on' ? ARTICLE_CARDS_COLLECTION : 'articles'
+}
+
 const LIST_PROJECTION = {
   embedding: 0,
   articleBody: 0,
@@ -544,7 +566,7 @@ export async function getArticles(params: {
     ] as never
   }
 
-  const col = db.collection<MongoArticle>('articles')
+  const col = db.collection<MongoArticle>(listCollectionName())
 
   // `popular`: read a recent pool on the index, rank it here. See
   // POPULAR_CANDIDATE_POOL for why this is not a MongoDB sort.
@@ -761,7 +783,7 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
       feedSourceId: article.feedSourceId,
     }
     if (article.articleSection) filter.articleSection = article.articleSection
-    docs = await db.collection<MongoArticle>('articles')
+    docs = await db.collection<MongoArticle>(listCollectionName())
       .find(filter, { projection: LIST_PROJECTION })
       .sort({ datePublished: -1 })
       .limit(limit)
@@ -782,7 +804,7 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
 export async function getNewsByteArticles(limit = 10): Promise<Article[]> {
   limit = clampInt(limit, 1, MAX_LIMIT, 10)
   const db = await getDb()
-  const docs = await db.collection<MongoArticle>('articles')
+  const docs = await db.collection<MongoArticle>(listCollectionName())
     .find({
       status: { $ne: 'rejected' },
       moderationStatus: { $ne: 'removed' },
@@ -915,7 +937,7 @@ export async function getArticlesByIds(ids: string[]): Promise<Article[]> {
   if (ids.length === 0) return []
 
   const db = await getDb()
-  const docs = await db.collection<MongoArticle>('articles')
+  const docs = await db.collection<MongoArticle>(listCollectionName())
     .find({ _id: { $in: ids } }, { projection: LIST_PROJECTION })
     .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
@@ -1083,7 +1105,7 @@ export async function getTopicTimeline(
     ] as never,
   }
 
-  const col = db.collection<MongoArticle>('articles')
+  const col = db.collection<MongoArticle>(listCollectionName())
 
   // Hinted, like every other feed read (see FEED_INDEX), and with no count.
   //

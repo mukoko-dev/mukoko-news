@@ -11,7 +11,7 @@
  * implementation, and each says what breaks in production if it regresses.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   articleExists,
   getArticles,
@@ -27,6 +27,7 @@ import {
   encodeSavedCursor,
   decodeSavedCursor,
   SAVED_PAGE_MAX,
+  listCollectionName,
 } from '../mongodb/articles';
 import { getDb } from '../mongodb/client';
 import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
@@ -1079,5 +1080,53 @@ describe('feed reads name their index', () => {
 
     await expect(getArticles({ limit: 5 })).rejects.toThrow('operation exceeded time limit');
     expect(articles.findCalls).toHaveLength(1);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Article cards (scale step 12)
+// ───────────────────────────────────────────────────────────────────────────
+
+describe('article cards switch (ARTICLE_CARDS_READS)', () => {
+  // Cards are written outside this app, by a follower of the `articles`
+  // change stream. Until that follower runs and its backfill is checked, a
+  // list read from `articleCards` would show an empty or partial feed, so the
+  // switch must stay off unless it is set to exactly `on`.
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('reads lists from articles when the switch is unset or not exactly "on"', () => {
+    expect(listCollectionName()).toBe('articles');
+    vi.stubEnv('ARTICLE_CARDS_READS', 'true');
+    expect(listCollectionName()).toBe('articles');
+  });
+
+  it('reads the feed, newsbytes and saved lists from articleCards when on', async () => {
+    vi.stubEnv('ARTICLE_CARDS_READS', 'on');
+    const articleCards = collectionStub({ find: [[articleDoc({ wordCount: 120 })]] });
+    const articles = collectionStub({ find: [[articleDoc()]] });
+    useDb({ articles, articleCards, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    await getArticles({ limit: 5 });
+    await getNewsByteArticles(4);
+
+    expect(articleCards.findCalls).toHaveLength(2);
+    expect(articles.findCalls).toHaveLength(0);
+    // A card has no body fields, but the projection stays: it is what keeps a
+    // body off the wire if one were ever written to a card.
+    expect(articleCards.findCalls[0].projection).toEqual(LIST_PROJECTION);
+  });
+
+  it('keeps the single-article read on articles, which has the body', async () => {
+    vi.stubEnv('ARTICLE_CARDS_READS', 'on');
+    const articles = collectionStub({ findOne: [articleDoc({ articleBodyMarkdown: '# Lead' })] });
+    const articleCards = collectionStub();
+    useDb({ articles, articleCards, feedSources: collectionStub({ findOne: [sourceDoc()] }) });
+
+    const article = await getArticleBySlug('cyclone-warning');
+
+    expect(article?.content_markdown).toBe('# Lead');
+    expect(articleCards.findOne).not.toHaveBeenCalled();
   });
 });
