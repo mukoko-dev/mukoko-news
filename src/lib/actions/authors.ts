@@ -4,6 +4,8 @@ import { unstable_cache } from 'next/cache'
 
 import {
   getAuthorProfile,
+  getBylineIdentity,
+  getBylineNames,
   type AuthorFacet,
   type AuthorProfile,
   type BylineIdentity,
@@ -11,22 +13,44 @@ import {
 import { getPublisherOrganizationMap } from '@/lib/mongodb/organizations'
 import { getSources } from '@/lib/mongodb/sources'
 import { authorSlug } from '@/lib/author-identity'
-import { loadDirectory } from '@/lib/author-directory'
 
 /**
- * How long the byline directory and the two name catalogues are reused.
+ * How long the byline names and the source-name catalogue are reused.
  *
- * An hour, matching the coverage read. The directory is one scan of the
- * article corpus — the same cost class as `getLiveCountries` — and it exists so
- * that EVERY author page shares that one scan instead of paying for a
- * per-request lookup. Running it per request is the failure mode this cache
- * exists to prevent, not a tuning question.
+ * An hour, matching the coverage read. The name list is one read shared by
+ * EVERY author page; what is specific to a byline is read per page.
  */
 const DIRECTORY_TTL_SECONDS = 3600
 
 /** How many chips each classification panel shows once variants are merged. */
 const TAG_CHIP_LIMIT = 12
 const CATEGORY_CHIP_LIMIT = 8
+
+/**
+ * Thrown when a byline read failed, so that a failure is never an empty answer.
+ *
+ * `unstable_cache` memoises a RESOLVED value for the full hour and stores
+ * nothing for a rejection. Returning the failed read's empty list from the
+ * cached function would pin "this platform has no bylines" in front of every
+ * author page until the TTL expired; rejecting keeps the failure to the request
+ * that hit it.
+ */
+class BylineReadError extends Error {
+  constructor(read: string) {
+    super(`byline ${read} read failed`)
+    this.name = 'BylineReadError'
+  }
+}
+
+const loadBylineNames = unstable_cache(
+  async (): Promise<string[]> => {
+    const { ok, names } = await getBylineNames()
+    if (!ok) throw new BylineReadError('names')
+    return names
+  },
+  ['byline-names'],
+  { revalidate: DIRECTORY_TTL_SECONDS, tags: ['authors'] }
+)
 
 /** `feedSources._id` → the feed's own name, for labelling the sources panel. */
 const loadSourceNames = unstable_cache(
@@ -134,22 +158,25 @@ export type AuthorPageResult =
 /**
  * Find the byline a URL slug refers to.
  *
- * `undefined` means the directory was read and does not carry this slug. A
- * failed read does not reach here at all — it rejects out of `loadDirectory`.
+ * `undefined` means we looked and nothing visible is filed under this slug. A
+ * failed read does not return at all: it throws.
  */
 async function findIdentity(slug: string): Promise<BylineIdentity | undefined> {
   const wanted = authorSlug(slug)
   if (!wanted) return undefined
-  return (await loadDirectory()).find((entry) => entry.slug === wanted)
+  const variants = (await loadBylineNames()).filter((name) => authorSlug(name) === wanted)
+  const { ok, identity } = await getBylineIdentity(wanted, variants)
+  if (!ok) throw new BylineReadError('identity')
+  return identity
 }
 
 /**
  * The author page, or why there is not one.
  *
  * ⚠️ This used to return `AuthorPage | null`, and the null was load-bearing in
- * two incompatible ways at once: "this URL names nobody" AND "the directory
+ * two incompatible ways at once: "this URL names nobody" AND "the byline
  * read failed, so we have no idea". The page turned both into `notFound()`, so
- * for as long as the unindexed directory `$group` was timing out, every byline
+ * for as long as that read was timing out, every byline
  * on the platform answered 'Byline not found' — an outage rendered as a
  * statement about named journalists. The two are separated here, at the only
  * place that can still tell them apart.
@@ -168,7 +195,7 @@ export async function getAuthorPageAction(
   try {
     identity = await findIdentity(slug)
   } catch (error) {
-    // Deliberately not narrowed to `DirectoryUnavailableError`: an identity
+    // Deliberately not narrowed to `BylineReadError`: an identity
     // check across the `unstable_cache` boundary is not something to stake a
     // reader's 404 on, and anything else thrown from here is a bug whose honest
     // response is the same 5xx. What must never happen is falling through to

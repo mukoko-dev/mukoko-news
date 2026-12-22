@@ -1,51 +1,43 @@
 /**
- * Reads behind `/author` — what one byline has actually published.
+ * Reads behind `/author`: what one byline has actually published.
  *
- * Two reads, and the split between them is the whole design:
+ * There is no author id anywhere in this platform. `author.name` is free text a
+ * publisher wrote, and the URL slug is a lossy fold of it (case, spacing,
+ * punctuation and diacritics all collapse), so a slug cannot be turned back
+ * into a name. Three reads get from one to the other:
  *
- * 1. `getBylineDirectory` resolves a URL slug back to the raw byline strings it
- *    was made from. It has to exist because there is no author id anywhere in
- *    this platform — `author.name` is free text a publisher wrote, and the slug
- *    is a lossy fold of it (case, spacing, punctuation and diacritics all
- *    collapse). Recovering the name from the slug by regex would need a
- *    collection scan per page view; one shared, cached directory answers every
- *    author page instead.
- * 2. `getAuthorProfile` answers everything the page shows, from ONE `$facet`.
+ * 1. `getBylineNames` lists every distinct raw spelling. Shared by all author
+ *    pages through an hourly cache.
+ * 2. `getBylineIdentity` takes the spellings that fold to one slug and says how
+ *    much each published and for which newsrooms.
+ * 3. `getAuthorProfile` answers everything the page shows, from ONE `$facet`.
  *
- * ## Both reads are unindexed, and the window does NOT rescue them
+ * ## Why the name list carries no counts
  *
- * ⚠️ **Corrected 2026-09-17.** This header used to claim that the 365-day
- * window "rides `status_1_datePublished_-1` as a range seek". It does not, and
- * that claim is why nobody looked when every byline page started answering
- * "Byline not found" over a corpus of 65,203 articles. Two independent reasons:
+ * Until 2026-12-22 reads 1 and 2 were a single `$group` that counted every
+ * article for every byline, on whichever author page was opened first. Its cost
+ * is one index key per ARTICLE. The corpus went from 65,203 articles in
+ * September to 824,297, the read stopped finishing (an `explain` did not return
+ * in 60 s, against a 15 s limit), and because a failed read is never cached the
+ * next page started the same scan again: half of all author pages answered 500.
+ * (One entry per byline with its counts would also be near `unstable_cache`'s
+ * 2 MB limit by now; the bare names are about 0.3 MB.)
  *
- * 1. **`$ne` on the leading key forbids the seek.** `VISIBLE` opens with
- *    `status: {$ne: 'rejected'}`, which is a RANGE predicate on the index's
- *    first field — bounds of `[MinKey, "rejected") ∪ ("rejected", MaxKey]`,
- *    i.e. the whole key space less one point. With a range rather than an
- *    equality on the leading key, the `datePublished` bound on the second key
- *    cannot narrow the scan's entry point. This is the same shape, on the same
- *    collection, as the `/insights` incident already on record in `CLAUDE.md`:
- *    explained live, a `$facet` behind that identical `$ne` pair took 27,529 ms
- *    and examined all 65,203 documents with ZERO index keys.
- * 2. **The window is wider than the corpus.** The oldest articles date from
- *    2026-05, so a 365-day window excludes nothing. Even a perfect range seek
- *    would return every key in the collection. The window bounds this read
- *    later, as the corpus ages — it bounds nothing today.
+ * Listing names costs one key per BYLINE: with no `$match` in front of it, a
+ * `$group` on an index's leading field is a `DISTINCT_SCAN`, which jumps from
+ * one name to the next. Measured live: 15,275 keys, 0.5 s. The counts are then
+ * read for one byline only, from the covering index (8,225 keys, 80 ms, for the
+ * busiest byline there is).
  *
- * And `author.name`, `moderationStatus` and `mediaOrganizationId` appear in NO
- * index (classic or Atlas Search), so every candidate must be FETCHed from the
- * 1.5 GB collection regardless of how it was found. Measured 2026-09-17 on a
- * direct connection, the directory `$group` did not return within 60 seconds;
- * bounded by `QUERY_MAX_TIME_MS` it throws instead.
+ * ⚠️ So do not put a `$match` in front of the name list. Any filter on a field
+ * other than the name turns it back into a walk of the whole index. Visibility
+ * and the window are applied by read 2, where they cost nothing.
  *
- * **Nothing in this file can fix that** — the fix is an index on
- * `{'author.name': 1, datePublished: -1}`, which is a live-cluster change this
- * repo does not make. What this file CAN do, and now does, is refuse to pass a
- * failed read off as a finding: both reads carry `ok`, so the caller can tell
- * "we could not look" from "there is nothing there". A byline directory that
- * came back empty because the cluster timed out must never reach a reader as
- * the statement that a journalist does not exist.
+ * ## A failed read is never a finding
+ *
+ * All three carry `ok`, so the caller can tell "we could not look" from "there
+ * is nothing there". A list that came back empty because the cluster timed out
+ * must never reach a reader as the statement that a journalist does not exist.
  *
  * A year is the window because the corpus is younger than that, so today it is
  * every article the platform holds while still bounding the read as the corpus
@@ -55,20 +47,19 @@
 import { getDb, QUERY_MAX_TIME_MS } from './client'
 import { clampInt } from '@/lib/safety'
 import { getArticlesByIds } from './articles'
-import { authorSlug, isDeskByline } from '@/lib/author-identity'
+import { isDeskByline } from '@/lib/author-identity'
 import type { Article } from '@/lib/api'
 
 export const AUTHOR_WINDOW_DAYS = 365
 
 /**
- * Ceiling on rows returned by the directory read.
+ * Ceiling on the name list: 15,274 names on the live corpus (2026-12-22).
  *
- * 3,792 distinct raw bylines on the live corpus today. The cap is an order of
- * magnitude above that so it never truncates in practice, and exists so a
- * pipeline fault that starts minting bylines degrades this into "some author
- * links 404" rather than into a multi-megabyte cached blob on every page.
+ * Exists so a pipeline fault that starts minting bylines cannot grow the cached
+ * entry past `unstable_cache`'s 2 MB. Reaching it would hide real bylines, so
+ * the read says so in the log.
  */
-const DIRECTORY_LIMIT = 40_000
+export const BYLINE_NAMES_LIMIT = 100_000
 
 /** How many rows each breakdown panel carries. Enough to be useful, few enough to read. */
 const PANEL_LIMIT = 10
@@ -79,6 +70,20 @@ function windowStart(days = AUTHOR_WINDOW_DAYS): Date {
   return new Date(Date.now() - days * 86400_000)
 }
 
+/**
+ * Options every byline read carries: our time limit, and a secondary to run on.
+ *
+ * Author pages are cached for an hour, so replication lag is nothing to them,
+ * and the primary is where the whole platform's writes and the app's other
+ * reads compete. On the first preview of this change the name list ran out its
+ * 15 s on the primary, where the same read took 76 to 545 ms on a secondary.
+ * Why the primary was that slow was not established; a cold index is likely.
+ */
+const BYLINE_READ = {
+  maxTimeMS: QUERY_MAX_TIME_MS,
+  readPreference: 'secondaryPreferred',
+} as const
+
 /** Articles a reader may see: not rejected by ingestion, not removed by moderation. */
 const VISIBLE = {
   status: { $ne: 'rejected' },
@@ -86,18 +91,15 @@ const VISIBLE = {
 } as const
 
 export interface BylineIdentity {
-  /** The URL segment. Unique within the directory. */
+  /** The URL segment. */
   slug: string
   /** How the byline is spelled on the page — the most-published raw variant. */
   name: string
   /**
    * Every raw `author.name` spelling that folds to this slug.
    *
-   * The profile read matches on these EXACTLY (`$in`) rather than on a
-   * case-insensitive regex: an equality match can at least be served from an
-   * index if one is ever added, and a regex never can. Measured live, 188 of
-   * 3,600 folded keys carry more than one spelling, so the list is routinely
-   * longer than one.
+   * Untrimmed, exactly as stored: the profile read matches on these with `$in`,
+   * which the byline index serves and a case-insensitive regex never could.
    */
   variants: string[]
   articles: number
@@ -107,30 +109,29 @@ export interface BylineIdentity {
   desk: boolean
 }
 
-/**
- * The directory read's answer, and whether it is an answer at all.
- *
- * `ok` exists because `bylines: []` is what BOTH outcomes look like: a corpus
- * with no attributed articles in it, and a read that timed out. They are not
- * the same claim — the second one is about our cluster and the first one is
- * about journalists — and the caller cannot tell them apart from the list.
- * Same flag, same reason, as `CorpusSummary.ok`.
- */
-export interface BylineDirectory {
-  /** False when the read failed. `bylines` is then empty but means NOTHING. */
+/** Every raw byline spelling, and whether that is an answer at all. */
+export interface BylineNames {
+  /** False when the read failed. `names` is then empty but means NOTHING. */
   ok: boolean
-  bylines: BylineIdentity[]
+  names: string[]
+}
+
+/** One byline, or why there is not one. */
+export interface BylineLookup {
+  /** False when the read failed. A missing `identity` then means NOTHING. */
+  ok: boolean
+  /** Absent, with `ok`, when no visible article in the window carries the byline. */
+  identity?: BylineIdentity
 }
 
 /**
- * The index the byline directory reads, named so the planner does not race for it.
+ * The index the per-byline read uses, named so the planner does not race for it.
  *
- * `authorName_1_datePublished_-1_covering` holds every field the directory
- * matches and groups on, so the read never touches an article document. The
- * planner already picks it, but only after trying six candidates, and on a
- * loaded cluster that trial is what ran into `maxTimeMS` (explain, 2026-12-11).
+ * `authorName_1_datePublished_-1_covering` holds every field that read matches
+ * and groups on, so it never touches an article document. The planner already
+ * picks it, but only after trying five candidates.
  */
-export const BYLINE_DIRECTORY_INDEX = 'authorName_1_datePublished_-1_covering'
+export const BYLINE_INDEX = 'authorName_1_datePublished_-1_covering'
 
 function isMissingHintError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err)
@@ -138,16 +139,50 @@ function isMissingHintError(err: unknown): boolean {
 }
 
 /**
- * Every byline in the window, folded onto its slug.
+ * Every distinct raw `author.name`, including bylines with nothing visible.
  *
- * Fail-soft in the sense that it does not throw — but NOT silent: a failure
- * comes back as `{ok: false, bylines: []}`, and a caller that ignores `ok` is
- * publishing an outage as a fact about a named person. See the header.
+ * The bare `$group` is the point: see "Why the name list carries no counts" in
+ * the header before adding a stage in front of it.
  */
-export async function getBylineDirectory(): Promise<BylineDirectory> {
+export async function getBylineNames(): Promise<BylineNames> {
   try {
     const db = await getDb()
-    const readDirectory = (hint?: string) => db
+    const rows = await db
+      .collection('articles')
+      // `author.name`, never `$author`: the byline is a Schema.org sub-document,
+      // and grouping on the object renders every row as "[object Object]".
+      .aggregate<{ _id: unknown }>(
+        [{ $group: { _id: '$author.name' } }, { $limit: BYLINE_NAMES_LIMIT }],
+        BYLINE_READ
+      )
+      .toArray()
+
+    if (rows.length >= BYLINE_NAMES_LIMIT) {
+      console.error(`[authors.getBylineNames] more than ${BYLINE_NAMES_LIMIT} bylines; some author pages will 404`)
+    }
+
+    const names = rows
+      .map((row) => row._id)
+      .filter((name): name is string => typeof name === 'string' && name.trim() !== '')
+    return { ok: true, names }
+  } catch (error) {
+    console.error('[authors.getBylineNames]', error)
+    return { ok: false, names: [] }
+  }
+}
+
+/**
+ * The byline behind one slug, from the raw spellings that fold to it.
+ *
+ * `variants` must be spellings of ONE byline (`names.filter(...)` on the slug);
+ * this read does not check that, it only counts them.
+ */
+export async function getBylineIdentity(slug: string, variants: string[]): Promise<BylineLookup> {
+  if (variants.length === 0) return { ok: true }
+
+  try {
+    const db = await getDb()
+    const readCounts = (hint?: string) => db
       .collection('articles')
       .aggregate<{ _id: string; articles: number; newsroomIds: (string | null)[] }>(
         [
@@ -155,14 +190,10 @@ export async function getBylineDirectory(): Promise<BylineDirectory> {
             $match: {
               ...VISIBLE,
               datePublished: { $gte: windowStart() },
-              'author.name': { $type: 'string', $ne: '' },
+              'author.name': { $in: variants },
             },
           },
           {
-            // `author.name`, never `$author` — the byline is a Schema.org
-            // sub-document, and grouping on the whole object renders every row
-            // as "[object Object]". That bug is on record in
-            // `getTrendingAuthors`; this read must not repeat it.
             $group: {
               _id: '$author.name',
               articles: { $sum: 1 },
@@ -170,61 +201,47 @@ export async function getBylineDirectory(): Promise<BylineDirectory> {
             },
           },
           { $sort: { articles: -1, _id: 1 } },
-          { $limit: DIRECTORY_LIMIT },
         ],
-        hint ? { maxTimeMS: QUERY_MAX_TIME_MS, hint } : { maxTimeMS: QUERY_MAX_TIME_MS }
+        hint ? { ...BYLINE_READ, hint } : BYLINE_READ
       )
       .toArray()
 
-    // A dropped or renamed index must cost speed, not the directory: read again
-    // unhinted, and say so, rather than publish an outage as "no bylines".
-    let rows: Awaited<ReturnType<typeof readDirectory>>
+    // A dropped or renamed index must cost speed, not the page: read again
+    // unhinted, and say so, rather than publish an outage as "no such byline".
+    let rows: Awaited<ReturnType<typeof readCounts>>
     try {
-      rows = await readDirectory(BYLINE_DIRECTORY_INDEX)
+      rows = await readCounts(BYLINE_INDEX)
     } catch (err) {
       if (!isMissingHintError(err)) throw err
-      console.error(`[authors] index ${BYLINE_DIRECTORY_INDEX} is missing; reading unhinted`, err)
-      rows = await readDirectory()
+      console.error(`[authors] index ${BYLINE_INDEX} is missing; reading unhinted`, err)
+      rows = await readCounts()
     }
+    if (rows.length === 0) return { ok: true }
 
-    // Fold the raw spellings onto their slugs. Ordered by article count above,
-    // so the first spelling to reach a slug is the most-published one and
-    // becomes the display name.
-    const bySlug = new Map<string, BylineIdentity>()
+    // Ordered by article count, so the first spelling is the most-published one
+    // and becomes the display name.
+    const name = rows[0]._id.trim()
+    const newsroomIds = new Set<string>()
     for (const row of rows) {
-      const raw = String(row._id).trim()
-      const slug = authorSlug(raw)
-      // A byline that folds to nothing (punctuation only) has no address. It is
-      // skipped rather than bucketed under an empty slug, which would merge
-      // unrelated bylines into one page.
-      if (!raw || !slug) continue
-
-      const newsroomIds = row.newsroomIds.filter((id): id is string => typeof id === 'string' && id !== '')
-      const existing = bySlug.get(slug)
-      if (existing) {
-        existing.variants.push(raw)
-        existing.articles += row.articles
-        for (const id of newsroomIds) {
-          if (!existing.newsroomIds.includes(id)) existing.newsroomIds.push(id)
-        }
-      } else {
-        bySlug.set(slug, {
-          slug,
-          name: raw,
-          variants: [raw],
-          articles: row.articles,
-          newsroomIds,
-          desk: isDeskByline(raw),
-        })
+      for (const id of row.newsroomIds) {
+        if (typeof id === 'string' && id !== '') newsroomIds.add(id)
       }
     }
 
-    return { ok: true, bylines: [...bySlug.values()] }
+    return {
+      ok: true,
+      identity: {
+        slug,
+        name,
+        variants: rows.map((row) => row._id),
+        articles: rows.reduce((sum, row) => sum + row.articles, 0),
+        newsroomIds: [...newsroomIds],
+        desk: isDeskByline(name),
+      },
+    }
   } catch (error) {
-    // `maxTimeMS` firing lands here, and that is the expected failure today —
-    // see the header. Empty, and SAID to be empty for the wrong reason.
-    console.error('[authors.getBylineDirectory]', error)
-    return { ok: false, bylines: [] }
+    console.error('[authors.getBylineIdentity]', error)
+    return { ok: false }
   }
 }
 
@@ -300,9 +317,9 @@ function toFacets(rows: Array<{ _id: unknown; count: number }> | undefined): Aut
  * "Staff Reporter" is 198 articles across ten newsrooms in four countries, and
  * an unscoped profile would present all of them as one writer's work.
  *
- * One `$facet` rather than seven queries: the `$match` is the expensive half
- * (no index on `author.name` — see the file header), so running it once and
- * branching afterwards is the difference between one scan and seven.
+ * One `$facet` rather than seven queries: the `$match` is the expensive half (it
+ * fetches every article the byline filed), so running it once and branching
+ * afterwards is the difference between one pass and seven.
  */
 export async function getAuthorProfile(params: {
   variants: string[]
@@ -391,7 +408,7 @@ export async function getAuthorProfile(params: {
             },
           },
         ],
-        { maxTimeMS: QUERY_MAX_TIME_MS }
+        BYLINE_READ
       )
       .toArray()
 
