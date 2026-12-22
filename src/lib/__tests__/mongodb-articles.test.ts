@@ -11,7 +11,7 @@
  * implementation, and each says what breaks in production if it regresses.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   articleExists,
   getArticles,
@@ -27,6 +27,11 @@ import {
   encodeSavedCursor,
   decodeSavedCursor,
   SAVED_PAGE_MAX,
+  listCollectionName,
+  resetListCollectionCache,
+  cardsReady,
+  CARDS_HEARTBEAT_MAX_AGE_MS,
+  CARDS_STATE_TTL_MS,
 } from '../mongodb/articles';
 import { getDb } from '../mongodb/client';
 import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
@@ -73,6 +78,7 @@ function useDb(collections: Record<string, CollectionStub>) {
 
 beforeEach(() => {
   vi.mocked(getDb).mockReset();
+  resetListCollectionCache();
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -120,7 +126,9 @@ describe('LIST_PROJECTION — article bodies never ship in a list response', () 
 
     const article = await getArticleById('a1');
 
-    expect(articles.findCalls[0].projection).toBeUndefined();
+    // The list projection drops the bodies; the detail read keeps them and drops
+    // only the embedding, which no page renders.
+    expect(articles.findCalls[0].projection).toEqual({ embedding: 0 });
     expect(article?.content).toBe('Full text');
   });
 });
@@ -584,6 +592,21 @@ describe('getArticleById / getArticleBySlug', () => {
     expect(article?.country).toBe('ZW');
     expect(article?.content_markdown).toBe('# Lead');
   });
+
+  it('reads the article page without its embedding and with a server time limit', async () => {
+    // The page renders the bodies, never the 1024-number embedding (about half
+    // of the stored document).
+    const articles = collectionStub({ findOne: [articleDoc()] });
+    useDb({ articles, feedSources: collectionStub({ findOne: [sourceDoc()] }) });
+
+    await getArticleBySlug('cyclone-warning');
+    await getArticleById('a1');
+
+    for (const call of articles.findCalls) {
+      expect(call.projection).toEqual({ embedding: 0 });
+      expect((call.options as { maxTimeMS?: number }).maxTimeMS).toBe(15000);
+    }
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -662,6 +685,25 @@ describe('getRelatedArticles', () => {
       articleSection: 'Business',
     });
     expect(articles.findCalls[1].limit).toBe(4);
+  });
+
+  it('writes visibility as the live values so the section index serves the sort', async () => {
+    // `$ne` is a range the planner cannot put before the datePublished sort; on
+    // the live cluster it walked the feed index and fetched 823 whole articles to
+    // return six (1.8 s). As equality lists the section/source index answers in
+    // date order (9 keys, 34 ms). Same rows: these are every visible value.
+    const articles = collectionStub({
+      findOne: [articleDoc({ articleSection: 'Business' })],
+      find: [[]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
+
+    await getRelatedArticles('a1', 4);
+
+    expect(articles.findCalls[1].filter).toMatchObject({
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
+    });
   });
 
   it('omits the section constraint when the article has none', async () => {
@@ -1079,5 +1121,103 @@ describe('feed reads name their index', () => {
 
     await expect(getArticles({ limit: 5 })).rejects.toThrow('operation exceeded time limit');
     expect(articles.findCalls).toHaveLength(1);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Article cards (scale step 12)
+// ───────────────────────────────────────────────────────────────────────────
+
+describe('article cards switch (automatic, from news.pipelineState)', () => {
+  // Cards are written outside this app, by an always-on follower of the
+  // `articles` change stream. There is no setting: lists read cards only when
+  // the backfill marker exists AND the follower's heartbeat is fresh, because a
+  // card read before then would show a short or stale feed.
+  const NOW = new Date('2026-12-21T12:00:00.000Z');
+  const marker = { _id: 'article-cards-backfill', completedAt: new Date('2026-12-20T00:00:00.000Z') };
+  const freshBeat = { _id: 'article-cards-resume', updatedAt: new Date(NOW.getTime() - 30_000) };
+  const staleBeat = { _id: 'article-cards-resume', updatedAt: new Date(NOW.getTime() - CARDS_HEARTBEAT_MAX_AGE_MS - 1) };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function state(rows: unknown[] | Error) {
+    return collectionStub({ find: [rows] });
+  }
+
+  it('the rule needs both the marker and a fresh heartbeat', () => {
+    const now = NOW.getTime();
+    expect(cardsReady(marker, freshBeat, now)).toBe(true);
+    expect(cardsReady(null, freshBeat, now)).toBe(false);
+    expect(cardsReady(marker, null, now)).toBe(false);
+    expect(cardsReady(marker, staleBeat, now)).toBe(false);
+    expect(cardsReady({ completedAt: 'yesterday' }, freshBeat, now)).toBe(false);
+  });
+
+  it('reads lists from articles when the backfill is not marked complete', async () => {
+    const db = dbStub({ pipelineState: state([freshBeat]) });
+    expect(await listCollectionName(db as never)).toBe('articles');
+  });
+
+  it('reads lists from articles when the follower heartbeat is stale', async () => {
+    const db = dbStub({ pipelineState: state([marker, staleBeat]) });
+    expect(await listCollectionName(db as never)).toBe('articles');
+  });
+
+  it('reads lists from articles when the state read fails', async () => {
+    const db = dbStub({ pipelineState: state(new Error('socket timeout')) });
+    expect(await listCollectionName(db as never)).toBe('articles');
+  });
+
+  it('caches the answer, then checks again after the TTL', async () => {
+    const pipelineState = collectionStub({ find: [[marker, freshBeat], []] });
+    const db = dbStub({ pipelineState });
+    expect(await listCollectionName(db as never)).toBe('articleCards');
+    expect(await listCollectionName(db as never)).toBe('articleCards');
+    expect(pipelineState.findCalls).toHaveLength(1);
+    vi.setSystemTime(new Date(NOW.getTime() + CARDS_STATE_TTL_MS + 1));
+    expect(await listCollectionName(db as never)).toBe('articles');
+    expect(pipelineState.findCalls).toHaveLength(2);
+  });
+
+  it('reads the feed, newsbytes and saved lists from articleCards when ready', async () => {
+    const articleCards = collectionStub({ find: [[articleDoc({ wordCount: 120 })]] });
+    const articles = collectionStub({ find: [[articleDoc()]] });
+    useDb({
+      articles,
+      articleCards,
+      pipelineState: state([marker, freshBeat]),
+      feedSources: collectionStub({ find: [[sourceDoc()]] }),
+    });
+
+    await getArticles({ limit: 5 });
+    await getNewsByteArticles(4);
+
+    expect(articleCards.findCalls).toHaveLength(2);
+    expect(articles.findCalls).toHaveLength(0);
+    // A card has no body fields, but the projection stays: it is what keeps a
+    // body off the wire if one were ever written to a card.
+    expect(articleCards.findCalls[0].projection).toEqual(LIST_PROJECTION);
+  });
+
+  it('keeps the single-article read on articles, which has the body', async () => {
+    const articles = collectionStub({ findOne: [articleDoc({ articleBodyMarkdown: '# Lead' })] });
+    const articleCards = collectionStub();
+    useDb({
+      articles,
+      articleCards,
+      pipelineState: state([marker, freshBeat]),
+      feedSources: collectionStub({ findOne: [sourceDoc()] }),
+    });
+
+    const article = await getArticleBySlug('cyclone-warning');
+
+    expect(article?.content_markdown).toBe('# Lead');
+    expect(articleCards.findOne).not.toHaveBeenCalled();
   });
 });
