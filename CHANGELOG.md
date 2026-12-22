@@ -16,8 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **No `ARTICLE_CARDS_READS` setting any more** (refs #330). Lists read `articleCards` once the data says the cards can be trusted: the backfill-complete marker exists in `news.pipelineState` (`article-cards-backfill`) and the card follower's heartbeat (`article-cards-resume.updatedAt`) is under 15 minutes old. If either is missing, or the check fails, lists read `articles` as before. The answer is cached per instance for a minute, so the check is one small `_id` read a minute. Search, vector search and the article page still read `articles`.
 
+### Changed — read path (2026-12-22, refs #345)
+
+- **Functions run in Cape Town (`cpt1`), next to the database.** They ran in `iad1` (Washington), so every MongoDB round trip crossed from the US to Cape Town. When the cluster moves to Frankfurt (nyuchi/data-infra#209), change `vercel.json` to `fra1` in the same window.
+- **One MongoDB client per instance, named `mukoko-news`.** The identity and entity reads built their own clients, tripling the connections each instance opened; they now read through `getDomainDb`. The `appName` makes this app's operations visible in Atlas.
+- **Related articles use the section/source index.** The fallback wrote visibility as `$ne`, which the planner cannot put before the date sort, so it fetched up to 823 whole articles to return six (1.8 s on the live cluster). As equality lists of the visible values it reads 9 index keys (34 ms).
+- **The article page no longer fetches the embedding** (about half of each stored article) and its reads carry `maxTimeMS`.
+
+### Security
+
+- **Floors for the org `audit` gate.** `cross-spawn` 7 is overridden to `>=7.1.2 <8` (7.0.6 -> 7.1.2, through `eslint`; GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f). `ws` 8 is overridden to `>=8.23.0 <9` (8.21.0 -> 8.23.1, through `miniflare`; GHSA-37g9-w4hg-h9qr). The `vite`, `vite-plus` and `mongodb` floors this fix first carried already landed on `main` with the combined Dependabot update (#340).
+
 ### Fixed
 
+- **`requestIncomingVersion` no longer throws when `navigator.serviceWorker` is gone.** The PWA update banner asks the waiting worker for its build; if the container is missing the ask now resolves `null` and the banner keeps its fallback line. The service-worker tests unmount before dropping the mock so that ask cannot race teardown (the unhandled rejection that failed `Test` on #318).
 - **Topic pages stop timing out in the query planner** (#324, refs #325). `getTopicTimeline` now hints the newest-first feed index like every other feed read, and no longer runs a parallel `countDocuments` over the whole window (which fetched every article in the last 30 days, bodies and embedding included, to print one number). The page shows the count it read, with a `+` when the read stopped at its limit. This read was the largest error group on Vercel ("error while multiplanner was selecting best plan"); on 2026-12-11 a bare `explain` of it did not return in 60 s on the live cluster.
 - **The byline directory names its covering index** (`authorName_1_datePublished_-1_covering`, #324), so the planner stops trialling six plans before choosing the one it always chooses. A dropped index falls back to an unhinted read and logs it.
 

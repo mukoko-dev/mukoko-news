@@ -740,9 +740,19 @@ async function resolveArticleDetail(doc: MongoArticle): Promise<Article> {
   return toArticle(doc, source || undefined, { fullContent: true, organization })
 }
 
+/**
+ * The article page needs the bodies, never the embedding: 1024 numbers, about
+ * 9 KB of the ~18 KB document (BSON doubles), fetched from Cape Town on every
+ * article view and thrown away. A read with no `maxTimeMS` can also outlive the
+ * request that asked for it.
+ */
+const DETAIL_PROJECTION = { embedding: 0 } as const
+
 export async function getArticleBySlug(slug: string): Promise<Article | null> {
   const db = await getDb()
-  const doc = await db.collection<MongoArticle>('articles').findOne({ slug })
+  const doc = await db
+    .collection<MongoArticle>('articles')
+    .findOne({ slug }, { projection: DETAIL_PROJECTION, maxTimeMS: QUERY_MAX_TIME_MS })
   if (!doc) return null
 
   return resolveArticleDetail(doc)
@@ -782,7 +792,9 @@ export async function articleExists(id: string): Promise<boolean | null> {
 
 export async function getArticleById(id: string): Promise<Article | null> {
   const db = await getDb()
-  const doc = await db.collection<MongoArticle>('articles').findOne({ _id: id })
+  const doc = await db
+    .collection<MongoArticle>('articles')
+    .findOne({ _id: id }, { projection: DETAIL_PROJECTION, maxTimeMS: QUERY_MAX_TIME_MS })
   if (!doc) return null
 
   return resolveArticleDetail(doc)
@@ -804,6 +816,15 @@ const RELATED_SEED_PROJECTION = { embedding: 1, feedSourceId: 1, articleSection:
  * candidates costs nothing, so `$ne` is harmless here.
  */
 const RELATED_VISIBLE = { status: { $ne: 'rejected' }, moderationStatus: { $ne: 'removed' } } as const
+
+/**
+ * The values a visible article can hold, as an equality list the planner can
+ * use. `status` is approved | pending | rejected and `moderationStatus` is
+ * active | flagged | removed (the collection validator and the moderator API's
+ * own enum); visible means not rejected and not removed.
+ */
+export const VISIBLE_STATUSES = ['approved', 'pending'] as const
+export const VISIBLE_MODERATION = ['active', 'flagged'] as const
 
 export async function getRelatedArticles(articleId: string, limit = 5): Promise<Article[]> {
   limit = clampInt(limit, 1, MAX_LIMIT, 5)
@@ -838,11 +859,18 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
       .aggregate<MongoArticle>(pipeline, { maxTimeMS: QUERY_MAX_TIME_MS })
       .toArray()
   } else {
-    // Fallback: same section, same source, recent
+    // Fallback: same section, same source, recent.
+    //
+    // The visibility test is written as the LIVE values ($in), not as "not the
+    // hidden one" ($ne). Same rows, but `$ne` is a range the planner cannot put
+    // in front of a sort, so it walked the newest-first feed index and fetched
+    // whole articles until six matched this source (measured 2026-12-22 on The
+    // Guardian: 823 keys and 823 ~18 KB documents, 1.8 s). With `$in` the
+    // section/source index answers in date order: 9 keys, 34 ms.
     const filter: Filter<MongoArticle> = {
       _id: { $ne: articleId },
-      status: { $ne: 'rejected' },
-      moderationStatus: { $ne: 'removed' },
+      status: { $in: [...VISIBLE_STATUSES] },
+      moderationStatus: { $in: [...VISIBLE_MODERATION] },
       feedSourceId: article.feedSourceId,
     }
     if (article.articleSection) filter.articleSection = article.articleSection

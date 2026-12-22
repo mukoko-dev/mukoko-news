@@ -38,6 +38,11 @@ afterEach(() => {
 });
 
 describe('mongodb client fail-fast options', () => {
+  it('names the app so its operations are traceable in Atlas', async () => {
+    const { MONGO_CLIENT_OPTIONS } = await import('../mongodb/client');
+    expect(MONGO_CLIENT_OPTIONS.appName).toBe('mukoko-news');
+  });
+
   it('exports the fail-fast timeout options', async () => {
     const { MONGO_CLIENT_OPTIONS } = await import('../mongodb/client');
     expect(MONGO_CLIENT_OPTIONS).toMatchObject(EXPECTED_TIMEOUTS);

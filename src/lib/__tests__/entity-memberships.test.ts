@@ -9,14 +9,8 @@ const mockAggregate = vi.fn();
 const mockDb = {
   collection: () => ({ aggregate: (...args: unknown[]) => mockAggregate(...args) }),
 };
-vi.mock('mongodb', () => ({
-  MongoClient: class {
-    connect() {
-      return Promise.resolve({ db: () => mockDb });
-    }
-  },
-}));
-vi.mock('../mongodb/client', () => ({ MONGO_CLIENT_OPTIONS: {} }));
+// The entity reads go through the app's one shared client (getDomainDb).
+vi.mock('../mongodb/client', () => ({ getDomainDb: () => Promise.resolve(mockDb) }));
 
 import { getActiveMemberships, isMemberOfEntity } from '@/lib/mongodb/entity';
 

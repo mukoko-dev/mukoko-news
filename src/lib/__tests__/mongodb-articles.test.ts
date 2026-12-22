@@ -126,7 +126,9 @@ describe('LIST_PROJECTION — article bodies never ship in a list response', () 
 
     const article = await getArticleById('a1');
 
-    expect(articles.findCalls[0].projection).toBeUndefined();
+    // The list projection drops the bodies; the detail read keeps them and drops
+    // only the embedding, which no page renders.
+    expect(articles.findCalls[0].projection).toEqual({ embedding: 0 });
     expect(article?.content).toBe('Full text');
   });
 });
@@ -590,6 +592,21 @@ describe('getArticleById / getArticleBySlug', () => {
     expect(article?.country).toBe('ZW');
     expect(article?.content_markdown).toBe('# Lead');
   });
+
+  it('reads the article page without its embedding and with a server time limit', async () => {
+    // The page renders the bodies, never the 1024-number embedding (about half
+    // of the stored document).
+    const articles = collectionStub({ findOne: [articleDoc()] });
+    useDb({ articles, feedSources: collectionStub({ findOne: [sourceDoc()] }) });
+
+    await getArticleBySlug('cyclone-warning');
+    await getArticleById('a1');
+
+    for (const call of articles.findCalls) {
+      expect(call.projection).toEqual({ embedding: 0 });
+      expect((call.options as { maxTimeMS?: number }).maxTimeMS).toBe(15000);
+    }
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -668,6 +685,25 @@ describe('getRelatedArticles', () => {
       articleSection: 'Business',
     });
     expect(articles.findCalls[1].limit).toBe(4);
+  });
+
+  it('writes visibility as the live values so the section index serves the sort', async () => {
+    // `$ne` is a range the planner cannot put before the datePublished sort; on
+    // the live cluster it walked the feed index and fetched 823 whole articles to
+    // return six (1.8 s). As equality lists the section/source index answers in
+    // date order (9 keys, 34 ms). Same rows: these are every visible value.
+    const articles = collectionStub({
+      findOne: [articleDoc({ articleSection: 'Business' })],
+      find: [[]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
+
+    await getRelatedArticles('a1', 4);
+
+    expect(articles.findCalls[1].filter).toMatchObject({
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
+    });
   });
 
   it('omits the section constraint when the article has none', async () => {
