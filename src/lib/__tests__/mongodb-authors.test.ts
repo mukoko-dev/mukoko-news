@@ -49,10 +49,13 @@ describe('getBylineNames', () => {
     expect(articles.aggregateCalls[0].pipeline[0]).toEqual({ $group: { _id: '$author.name' } });
   });
 
-  it('bounds the read', async () => {
+  it('bounds the read, and keeps it off the primary', async () => {
     stub([]);
     await getBylineNames();
-    expect(articles.aggregateCalls[0].options).toMatchObject({ maxTimeMS: 5000 });
+    expect(articles.aggregateCalls[0].options).toMatchObject({
+      maxTimeMS: 5000,
+      readPreference: 'secondaryPreferred',
+    });
   });
 
   it('returns names exactly as stored, dropping what is not a name', async () => {

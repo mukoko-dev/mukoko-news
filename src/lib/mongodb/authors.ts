@@ -70,6 +70,19 @@ function windowStart(days = AUTHOR_WINDOW_DAYS): Date {
   return new Date(Date.now() - days * 86400_000)
 }
 
+/**
+ * Options every byline read carries: our time limit, and a secondary to run on.
+ *
+ * Author pages are cached for an hour, so replication lag is nothing to them,
+ * and the primary is where the whole platform's writes and the app's other
+ * reads compete. On the first preview of this change the name list, 76 ms on a
+ * secondary, ran out its 15 s on the primary while its index was not in memory.
+ */
+const BYLINE_READ = {
+  maxTimeMS: QUERY_MAX_TIME_MS,
+  readPreference: 'secondaryPreferred',
+} as const
+
 /** Articles a reader may see: not rejected by ingestion, not removed by moderation. */
 const VISIBLE = {
   status: { $ne: 'rejected' },
@@ -139,7 +152,7 @@ export async function getBylineNames(): Promise<BylineNames> {
       // and grouping on the object renders every row as "[object Object]".
       .aggregate<{ _id: unknown }>(
         [{ $group: { _id: '$author.name' } }, { $limit: BYLINE_NAMES_LIMIT }],
-        { maxTimeMS: QUERY_MAX_TIME_MS }
+        BYLINE_READ
       )
       .toArray()
 
@@ -188,7 +201,7 @@ export async function getBylineIdentity(slug: string, variants: string[]): Promi
           },
           { $sort: { articles: -1, _id: 1 } },
         ],
-        hint ? { maxTimeMS: QUERY_MAX_TIME_MS, hint } : { maxTimeMS: QUERY_MAX_TIME_MS }
+        hint ? { ...BYLINE_READ, hint } : BYLINE_READ
       )
       .toArray()
 
@@ -394,7 +407,7 @@ export async function getAuthorProfile(params: {
             },
           },
         ],
-        { maxTimeMS: QUERY_MAX_TIME_MS }
+        BYLINE_READ
       )
       .toArray()
 

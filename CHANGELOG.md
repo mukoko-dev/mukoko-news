@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — author pages answering 500 (2026-12-22, refs #325)
 
-- **Opening an author page no longer counts the whole corpus.** To turn a URL back into a byline, the first author page of each hour grouped every article by `author.name`. At 824,297 articles that read did not finish in 60 s against a 15 s limit, and a failed read is never cached, so every page tried it again: about 1,950 author pages a day answered 500, half of all of them. The names now come from a distinct read of the byline index (15,275 keys, under 0.6 s, cached for an hour), and the counts are read for the one byline on the page. A byline nobody has published under is still a 404, and a failed read is still a 5xx rather than a 404.
+- **Opening an author page no longer counts the whole corpus.** To turn a URL back into a byline, the first author page of each hour grouped every article by `author.name`. At 824,297 articles that read did not finish in 60 s against a 15 s limit, and a failed read is never cached, so every page tried it again: about 1,950 author pages a day answered 500, half of all of them. The names now come from a distinct read of the byline index (15,275 keys, under 0.6 s, cached for an hour), and the counts are read for the one byline on the page. All three byline reads run on a secondary, since the page is cached for an hour anyway. A byline nobody has published under is still a 404, and a failed read is still a 5xx rather than a 404.
 
 ### Changed — article cards switch on by themselves (2026-12-21)
 
