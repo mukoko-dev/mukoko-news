@@ -1,6 +1,5 @@
 import type { Db } from 'mongodb'
-import { MONGO_CLIENT_OPTIONS } from './client'
-import { MongoClient } from 'mongodb'
+import { getDomainDb } from './client'
 
 /**
  * Reads and writes for the signed-in user's own person record.
@@ -27,21 +26,12 @@ import { MongoClient } from 'mongodb'
 
 const IDENTITY_DB = 'identity'
 
-let clientPromise: Promise<MongoClient> | null = null
-
 /**
- * A separate connection accessor from `client.ts` only because that one is
- * pinned to `MONGODB_DATABASE` (the `news` DB). Same URI, same driver options,
- * same pooling — `MongoClient` multiplexes databases over one connection pool,
- * so this does not open a second pool.
+ * The shared client's pool, pointed at `identity` (one pool per instance;
+ * `MongoClient` multiplexes databases, so a second client would be a second pool).
  */
 async function getIdentityDb(): Promise<Db> {
-  if (!clientPromise) {
-    const uri = process.env.MONGODB_URI
-    if (!uri) throw new Error('MONGODB_URI environment variable is not set')
-    clientPromise = new MongoClient(uri, MONGO_CLIENT_OPTIONS).connect()
-  }
-  return (await clientPromise).db(IDENTITY_DB)
+  return getDomainDb(IDENTITY_DB)
 }
 
 /** The person fields this app reads and lets its owner edit. */

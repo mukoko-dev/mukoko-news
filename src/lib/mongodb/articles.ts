@@ -4,7 +4,7 @@
  * Import only in Server Components, Route Handlers, or Server Actions.
  */
 
-import type { Collection, Filter, FindCursor } from 'mongodb'
+import type { Collection, Db, Filter, FindCursor } from 'mongodb'
 import { getDb, QUERY_MAX_TIME_MS } from './client'
 import { stripHtml } from '@/lib/utils'
 import { clampInt, MAX_LIMIT, MAX_PAGE } from '@/lib/safety'
@@ -269,6 +269,91 @@ function resolveKeywords(doc: MongoArticle): Article['keywords'] {
  * The single-article reads (`getArticleById`, `getArticleBySlug`) deliberately do
  * NOT use this — that is the one page that needs the body.
  */
+/**
+ * Where the list reads come from: `articles`, or `articleCards` once the cards
+ * are complete and kept current (scale step 12, mukoko-dev/mukoko-news#330).
+ *
+ * A card is the article document without the four fields `LIST_PROJECTION`
+ * drops. `LIST_PROJECTION` alone cannot stop MongoDB fetching those fields: the
+ * FETCH stage reads the whole document and projects afterwards, so a 20-card
+ * feed still pulls 20 bodies and 20 embeddings into the cluster's memory.
+ *
+ * There is no setting and no secret: the data decides. Cards are written by an
+ * always-on follower of the `articles` change stream (mukoko-ingestion-pipeline,
+ * `jobs/article_cards.py`), and two documents in `news.pipelineState` say
+ * whether they can be trusted:
+ *
+ * - `article-cards-backfill`: written once by the backfill when every article
+ *   has a card. Without it a card read could show a short feed.
+ * - `article-cards-resume`: the follower's resume token, rewritten (with
+ *   `updatedAt`) on every idle poll, so it doubles as a heartbeat. If it goes
+ *   stale the follower is down and new articles would be missing from cards.
+ *
+ * Both must hold; otherwise, and on any error reading them, lists read
+ * `articles` as before. The answer is cached per instance for
+ * `CARDS_STATE_TTL_MS`, so this costs one small `_id` read a minute, not one
+ * per request.
+ *
+ * Only plain `find` list reads switch. Atlas Search and Vector Search read
+ * `articles` (their indexes live there), and so does every single-article
+ * read, which is the one page that needs the body.
+ */
+export const ARTICLE_CARDS_COLLECTION = 'articleCards'
+export const CARDS_STATE_COLLECTION = 'pipelineState'
+export const CARDS_BACKFILL_MARKER_ID = 'article-cards-backfill'
+export const CARDS_HEARTBEAT_ID = 'article-cards-resume'
+/** How old the follower's heartbeat may be before lists fall back to `articles`. */
+export const CARDS_HEARTBEAT_MAX_AGE_MS = 15 * 60 * 1000
+/** How long one answer is reused. */
+export const CARDS_STATE_TTL_MS = 60 * 1000
+const CARDS_STATE_MAX_TIME_MS = 2_000
+
+type ListCollection = 'articles' | typeof ARTICLE_CARDS_COLLECTION
+
+let cardsState: { name: ListCollection; checkedAt: number } | null = null
+
+/** Tests only: forget the cached answer. */
+export function resetListCollectionCache(): void {
+  cardsState = null
+}
+
+/** The pure rule, given the two state documents (either may be missing). */
+export function cardsReady(
+  marker: { completedAt?: unknown } | null | undefined,
+  heartbeat: { updatedAt?: unknown } | null | undefined,
+  now: number,
+): boolean {
+  if (!marker || !(marker.completedAt instanceof Date)) return false
+  const beat = heartbeat?.updatedAt
+  if (!(beat instanceof Date)) return false
+  return now - beat.getTime() <= CARDS_HEARTBEAT_MAX_AGE_MS
+}
+
+export async function listCollectionName(db: Db): Promise<ListCollection> {
+  const now = Date.now()
+  if (cardsState && now - cardsState.checkedAt < CARDS_STATE_TTL_MS) return cardsState.name
+
+  let name: ListCollection = 'articles'
+  try {
+    const docs = await db
+      .collection<{ _id: string; completedAt?: unknown; updatedAt?: unknown }>(CARDS_STATE_COLLECTION)
+      .find(
+        { _id: { $in: [CARDS_BACKFILL_MARKER_ID, CARDS_HEARTBEAT_ID] } },
+        { projection: { completedAt: 1, updatedAt: 1 } },
+      )
+      .maxTimeMS(CARDS_STATE_MAX_TIME_MS)
+      .toArray()
+    const marker = docs.find(d => d._id === CARDS_BACKFILL_MARKER_ID)
+    const heartbeat = docs.find(d => d._id === CARDS_HEARTBEAT_ID)
+    if (cardsReady(marker, heartbeat, now)) name = ARTICLE_CARDS_COLLECTION
+  } catch {
+    // Fail safe: the full collection is always correct, only slower.
+    name = 'articles'
+  }
+  cardsState = { name, checkedAt: now }
+  return name
+}
+
 const LIST_PROJECTION = {
   embedding: 0,
   articleBody: 0,
@@ -592,7 +677,7 @@ export async function getArticles(params: {
     ] as never
   }
 
-  const col = db.collection<MongoArticle>('articles')
+  const col = db.collection<MongoArticle>(await listCollectionName(db))
 
   // `popular`: read a recent pool on the index, rank it here. See
   // POPULAR_CANDIDATE_POOL for why this is not a MongoDB sort.
@@ -709,9 +794,19 @@ async function resolveArticleDetail(doc: MongoArticle): Promise<Article> {
   return toArticle(doc, source || undefined, { fullContent: true, organization })
 }
 
+/**
+ * The article page needs the bodies, never the embedding: 1024 numbers, about
+ * 9 KB of the ~18 KB document (BSON doubles), fetched from Cape Town on every
+ * article view and thrown away. A read with no `maxTimeMS` can also outlive the
+ * request that asked for it.
+ */
+const DETAIL_PROJECTION = { embedding: 0 } as const
+
 export async function getArticleBySlug(slug: string): Promise<Article | null> {
   const db = await getDb()
-  const doc = await db.collection<MongoArticle>('articles').findOne({ slug })
+  const doc = await db
+    .collection<MongoArticle>('articles')
+    .findOne({ slug }, { projection: DETAIL_PROJECTION, maxTimeMS: QUERY_MAX_TIME_MS })
   if (!doc) return null
 
   return resolveArticleDetail(doc)
@@ -751,7 +846,9 @@ export async function articleExists(id: string): Promise<boolean | null> {
 
 export async function getArticleById(id: string): Promise<Article | null> {
   const db = await getDb()
-  const doc = await db.collection<MongoArticle>('articles').findOne({ _id: id })
+  const doc = await db
+    .collection<MongoArticle>('articles')
+    .findOne({ _id: id }, { projection: DETAIL_PROJECTION, maxTimeMS: QUERY_MAX_TIME_MS })
   if (!doc) return null
 
   return resolveArticleDetail(doc)
@@ -773,6 +870,15 @@ const RELATED_SEED_PROJECTION = { embedding: 1, feedSourceId: 1, articleSection:
  * candidates costs nothing, so `$ne` is harmless here.
  */
 const RELATED_VISIBLE = { status: { $ne: 'rejected' }, moderationStatus: { $ne: 'removed' } } as const
+
+/**
+ * The values a visible article can hold, as an equality list the planner can
+ * use. `status` is approved | pending | rejected and `moderationStatus` is
+ * active | flagged | removed (the collection validator and the moderator API's
+ * own enum); visible means not rejected and not removed.
+ */
+export const VISIBLE_STATUSES = ['approved', 'pending'] as const
+export const VISIBLE_MODERATION = ['active', 'flagged'] as const
 
 export async function getRelatedArticles(articleId: string, limit = 5): Promise<Article[]> {
   limit = clampInt(limit, 1, MAX_LIMIT, 5)
@@ -807,15 +913,22 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
       .aggregate<MongoArticle>(pipeline, { maxTimeMS: QUERY_MAX_TIME_MS })
       .toArray()
   } else {
-    // Fallback: same section, same source, recent
+    // Fallback: same section, same source, recent.
+    //
+    // The visibility test is written as the LIVE values ($in), not as "not the
+    // hidden one" ($ne). Same rows, but `$ne` is a range the planner cannot put
+    // in front of a sort, so it walked the newest-first feed index and fetched
+    // whole articles until six matched this source (measured 2026-12-22 on The
+    // Guardian: 823 keys and 823 ~18 KB documents, 1.8 s). With `$in` the
+    // section/source index answers in date order: 9 keys, 34 ms.
     const filter: Filter<MongoArticle> = {
       _id: { $ne: articleId },
-      status: { $ne: 'rejected' },
-      moderationStatus: { $ne: 'removed' },
+      status: { $in: [...VISIBLE_STATUSES] },
+      moderationStatus: { $in: [...VISIBLE_MODERATION] },
       feedSourceId: article.feedSourceId,
     }
     if (article.articleSection) filter.articleSection = article.articleSection
-    docs = await db.collection<MongoArticle>('articles')
+    docs = await db.collection<MongoArticle>(await listCollectionName(db))
       .find(filter, { projection: LIST_PROJECTION })
       .sort({ datePublished: -1 })
       .limit(limit)
@@ -836,7 +949,7 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
 export async function getNewsByteArticles(limit = 10): Promise<Article[]> {
   limit = clampInt(limit, 1, MAX_LIMIT, 10)
   const db = await getDb()
-  const docs = await db.collection<MongoArticle>('articles')
+  const docs = await db.collection<MongoArticle>(await listCollectionName(db))
     .find({
       status: { $ne: 'rejected' },
       moderationStatus: { $ne: 'removed' },
@@ -970,7 +1083,7 @@ export async function getArticlesByIds(ids: string[]): Promise<Article[]> {
   if (ids.length === 0) return []
 
   const db = await getDb()
-  const docs = await db.collection<MongoArticle>('articles')
+  const docs = await db.collection<MongoArticle>(await listCollectionName(db))
     .find({ _id: { $in: ids } }, { projection: LIST_PROJECTION })
     .maxTimeMS(QUERY_MAX_TIME_MS)
     .toArray()
@@ -1145,7 +1258,7 @@ export async function getTopicTimeline(
     ] as never,
   }
 
-  const col = db.collection<MongoArticle>('articles')
+  const col = db.collection<MongoArticle>(await listCollectionName(db))
 
   // Unhinted on purpose: a hint names ONE index, and an `$or` over four fields
   // needs one per branch. With an equality leading each branch's index there is

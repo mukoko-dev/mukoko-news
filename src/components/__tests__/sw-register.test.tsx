@@ -5,6 +5,7 @@ import {
   waitFor,
   fireEvent,
   act,
+  cleanup,
 } from "@testing-library/react";
 import {
   ServiceWorkerRegister,
@@ -84,6 +85,9 @@ describe("ServiceWorkerRegister", () => {
   });
 
   afterEach(() => {
+    // Unmount before dropping the mock: the version effect asks the waiting
+    // worker for GET_VERSION, and that ask reads navigator.serviceWorker.
+    cleanup();
     vi.unstubAllEnvs();
     removeMockContainer();
   });
@@ -332,6 +336,13 @@ describe("requestIncomingVersion", () => {
     });
 
     await expect(promise).resolves.toBe("v4.83.0");
+  });
+
+  it("resolves null when the service worker container is already gone", async () => {
+    const waiting = createMockWorker("installed");
+    await expect(
+      requestIncomingVersion(waiting as unknown as ServiceWorker),
+    ).resolves.toBeNull();
   });
 
   it("resolves null when the worker predates GET_VERSION and never answers", async () => {

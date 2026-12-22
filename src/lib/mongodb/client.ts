@@ -6,20 +6,24 @@ const dbName = process.env.MONGODB_DATABASE || 'news'
 // for the driver-default 30s. 8s absorbs Atlas failover jitter without
 // blocking every page render behind a dead cluster.
 export const MONGO_CLIENT_OPTIONS: MongoClientOptions = {
+  // Names this app's operations in Atlas's slow-query log and profiler. Without
+  // it they show an empty appName and cannot be told from anyone else's.
+  appName: 'mukoko-news',
   serverSelectionTimeoutMS: 8000,
   connectTimeoutMS: 8000,
   socketTimeoutMS: 20000,
-  // Each Vercel function instance opens its own pool, and this app builds three
-  // clients from these options (news, identity, entity). The driver default of
+  // Each Vercel function instance opens its own pool. There is ONE client per
+  // instance (identity and entity read through `getDomainDb`; they used to build
+  // their own clients, which tripled the connections per instance). The driver default of
   // 100 connections per pool lets a traffic spike ask the shared cluster
   // for far more connections than one page needs. A page makes a handful of
   // reads, and an idle connection is let go after a minute instead of pinning a
   // server slot between invocations.
   //
-  // 5, not 10 (2026-12-17): the cluster is an M10, and three clients per warm
-  // function instance at 10 each let a burst of instances ask it for hundreds of
-  // connections it has to hold open. A page's reads run a few at a time, so 5
-  // still leaves room, and a burst now asks for half as many.
+  // 5, not 10 (2026-12-17): the cluster is an M10, and at 10 per warm function
+  // instance a burst of instances asks it for hundreds of connections it has to
+  // hold open. A page's reads run a few at a time, so 5 still leaves room, and a
+  // burst now asks for half as many.
   maxPoolSize: 5,
   maxIdleTimeMS: 60_000,
 }
