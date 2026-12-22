@@ -774,7 +774,12 @@ describe('getRelatedArticles', () => {
 
     expect(related.map((a) => a.id)).toEqual(['a3']);
     expect(articles.findCalls[2].hint).toBeUndefined();
-    expect(quiet).toHaveBeenCalledWith(expect.stringContaining('1 related reads failed for a1'), expect.any(Error));
+    // The id is reader-supplied, so it goes in as data, never in the format string.
+    expect(quiet).toHaveBeenCalledWith(
+      '[articles] related reads failed',
+      { articleId: 'a1', failed: 1 },
+      expect.any(Error),
+    );
     quiet.mockRestore();
   });
 

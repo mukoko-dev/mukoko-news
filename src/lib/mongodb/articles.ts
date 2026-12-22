@@ -1054,7 +1054,7 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
       : Promise.resolve([]),
   ])
   if (failures.length) {
-    console.error(`[articles] ${failures.length} related reads failed for ${articleId}`, failures[0])
+    console.error('[articles] related reads failed', { articleId, failed: failures.length }, failures[0])
   }
 
   const ids = rankRelated(article, byTag, slug ? { slug, articles: inCategory } : null, limit)
