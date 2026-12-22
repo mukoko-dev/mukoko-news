@@ -1,6 +1,5 @@
 import type { Db } from 'mongodb'
-import { MongoClient } from 'mongodb'
-import { MONGO_CLIENT_OPTIONS } from './client'
+import { getDomainDb } from './client'
 
 /**
  * The caller's organization memberships — the RBAC facts the WorkOS token
@@ -27,15 +26,9 @@ import { MONGO_CLIENT_OPTIONS } from './client'
 
 const ENTITY_DB = 'entity'
 
-let clientPromise: Promise<MongoClient> | null = null
-
+/** The shared client's pool, pointed at `entity` (one pool per instance). */
 async function getEntityDb(): Promise<Db> {
-  if (!clientPromise) {
-    const uri = process.env.MONGODB_URI
-    if (!uri) throw new Error('MONGODB_URI environment variable is not set')
-    clientPromise = new MongoClient(uri, MONGO_CLIENT_OPTIONS).connect()
-  }
-  return (await clientPromise).db(ENTITY_DB)
+  return getDomainDb(ENTITY_DB)
 }
 
 export interface Membership {
