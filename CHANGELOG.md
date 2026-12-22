@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — article cards switch on by themselves (2026-12-21)
+
+- **No `ARTICLE_CARDS_READS` setting any more** (refs #330). Lists read `articleCards` once the data says the cards can be trusted: the backfill-complete marker exists in `news.pipelineState` (`article-cards-backfill`) and the card follower's heartbeat (`article-cards-resume.updatedAt`) is under 15 minutes old. If either is missing, or the check fails, lists read `articles` as before. The answer is cached per instance for a minute, so the check is one small `_id` read a minute. Search, vector search and the article page still read `articles`.
+
 ### Changed — read path (2026-12-22, refs #345)
 
 - **Functions run in Cape Town (`cpt1`), next to the database.** They ran in `iad1` (Washington), so every MongoDB round trip crossed from the US to Cape Town. When the cluster moves to Frankfurt (nyuchi/data-infra#209), change `vercel.json` to `fra1` in the same window.

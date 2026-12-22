@@ -28,6 +28,10 @@ import {
   decodeSavedCursor,
   SAVED_PAGE_MAX,
   listCollectionName,
+  resetListCollectionCache,
+  cardsReady,
+  CARDS_HEARTBEAT_MAX_AGE_MS,
+  CARDS_STATE_TTL_MS,
 } from '../mongodb/articles';
 import { getDb } from '../mongodb/client';
 import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
@@ -74,6 +78,7 @@ function useDb(collections: Record<string, CollectionStub>) {
 
 beforeEach(() => {
   vi.mocked(getDb).mockReset();
+  resetListCollectionCache();
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1123,26 +1128,72 @@ describe('feed reads name their index', () => {
 // Article cards (scale step 12)
 // ───────────────────────────────────────────────────────────────────────────
 
-describe('article cards switch (ARTICLE_CARDS_READS)', () => {
-  // Cards are written outside this app, by a follower of the `articles`
-  // change stream. Until that follower runs and its backfill is checked, a
-  // list read from `articleCards` would show an empty or partial feed, so the
-  // switch must stay off unless it is set to exactly `on`.
+describe('article cards switch (automatic, from news.pipelineState)', () => {
+  // Cards are written outside this app, by an always-on follower of the
+  // `articles` change stream. There is no setting: lists read cards only when
+  // the backfill marker exists AND the follower's heartbeat is fresh, because a
+  // card read before then would show a short or stale feed.
+  const NOW = new Date('2026-12-21T12:00:00.000Z');
+  const marker = { _id: 'article-cards-backfill', completedAt: new Date('2026-12-20T00:00:00.000Z') };
+  const freshBeat = { _id: 'article-cards-resume', updatedAt: new Date(NOW.getTime() - 30_000) };
+  const staleBeat = { _id: 'article-cards-resume', updatedAt: new Date(NOW.getTime() - CARDS_HEARTBEAT_MAX_AGE_MS - 1) };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
   afterEach(() => {
-    vi.unstubAllEnvs();
+    vi.useRealTimers();
   });
 
-  it('reads lists from articles when the switch is unset or not exactly "on"', () => {
-    expect(listCollectionName()).toBe('articles');
-    vi.stubEnv('ARTICLE_CARDS_READS', 'true');
-    expect(listCollectionName()).toBe('articles');
+  function state(rows: unknown[] | Error) {
+    return collectionStub({ find: [rows] });
+  }
+
+  it('the rule needs both the marker and a fresh heartbeat', () => {
+    const now = NOW.getTime();
+    expect(cardsReady(marker, freshBeat, now)).toBe(true);
+    expect(cardsReady(null, freshBeat, now)).toBe(false);
+    expect(cardsReady(marker, null, now)).toBe(false);
+    expect(cardsReady(marker, staleBeat, now)).toBe(false);
+    expect(cardsReady({ completedAt: 'yesterday' }, freshBeat, now)).toBe(false);
   });
 
-  it('reads the feed, newsbytes and saved lists from articleCards when on', async () => {
-    vi.stubEnv('ARTICLE_CARDS_READS', 'on');
+  it('reads lists from articles when the backfill is not marked complete', async () => {
+    const db = dbStub({ pipelineState: state([freshBeat]) });
+    expect(await listCollectionName(db as never)).toBe('articles');
+  });
+
+  it('reads lists from articles when the follower heartbeat is stale', async () => {
+    const db = dbStub({ pipelineState: state([marker, staleBeat]) });
+    expect(await listCollectionName(db as never)).toBe('articles');
+  });
+
+  it('reads lists from articles when the state read fails', async () => {
+    const db = dbStub({ pipelineState: state(new Error('socket timeout')) });
+    expect(await listCollectionName(db as never)).toBe('articles');
+  });
+
+  it('caches the answer, then checks again after the TTL', async () => {
+    const pipelineState = collectionStub({ find: [[marker, freshBeat], []] });
+    const db = dbStub({ pipelineState });
+    expect(await listCollectionName(db as never)).toBe('articleCards');
+    expect(await listCollectionName(db as never)).toBe('articleCards');
+    expect(pipelineState.findCalls).toHaveLength(1);
+    vi.setSystemTime(new Date(NOW.getTime() + CARDS_STATE_TTL_MS + 1));
+    expect(await listCollectionName(db as never)).toBe('articles');
+    expect(pipelineState.findCalls).toHaveLength(2);
+  });
+
+  it('reads the feed, newsbytes and saved lists from articleCards when ready', async () => {
     const articleCards = collectionStub({ find: [[articleDoc({ wordCount: 120 })]] });
     const articles = collectionStub({ find: [[articleDoc()]] });
-    useDb({ articles, articleCards, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+    useDb({
+      articles,
+      articleCards,
+      pipelineState: state([marker, freshBeat]),
+      feedSources: collectionStub({ find: [[sourceDoc()]] }),
+    });
 
     await getArticles({ limit: 5 });
     await getNewsByteArticles(4);
@@ -1155,10 +1206,14 @@ describe('article cards switch (ARTICLE_CARDS_READS)', () => {
   });
 
   it('keeps the single-article read on articles, which has the body', async () => {
-    vi.stubEnv('ARTICLE_CARDS_READS', 'on');
     const articles = collectionStub({ findOne: [articleDoc({ articleBodyMarkdown: '# Lead' })] });
     const articleCards = collectionStub();
-    useDb({ articles, articleCards, feedSources: collectionStub({ findOne: [sourceDoc()] }) });
+    useDb({
+      articles,
+      articleCards,
+      pipelineState: state([marker, freshBeat]),
+      feedSources: collectionStub({ findOne: [sourceDoc()] }),
+    });
 
     const article = await getArticleBySlug('cyclone-warning');
 
