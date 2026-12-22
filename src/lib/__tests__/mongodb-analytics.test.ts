@@ -313,7 +313,7 @@ describe('runCorpusQuery — where the filters go', () => {
     // soft-hyphen `zim­babw` — that matched noise and cost most of the 10 s.
     const { must } = await compoundFor({ q: 'cyclone' });
     expect(must).toEqual([
-      { text: { query: 'cyclone', path: ['headline', 'description'] } },
+      { text: { query: 'cyclone', path: ['headline', 'description', 'articleBodyProcessed'] } },
     ]);
   });
 });

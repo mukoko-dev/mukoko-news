@@ -11,15 +11,14 @@
 //     inserts a second row instead of being a no-op.
 //   - The publisher dashboard (news gateway) sums articleViewDaily.views by
 //     articleId, so the rollup needs articleId as an index prefix.
-//   - Category feeds and topic pages match an exact slug, then read newest
-//     first. The indexes on `articles` lead with that slug and go straight to
-//     datePublished, so a page streams in date order from the index. status and
-//     moderationStatus come after the date, not before it: the public filter is
-//     `$ne`, and a `$ne` key ahead of the sort key would force an in-memory sort
-//     of every article in the category. (The older `interestCategories_status_
-//     moderation_datePublished` has exactly that problem for this filter.)
-//     These are large builds on the biggest collection: prefer Atlas's rolling
-//     index build, one member at a time, over --apply against the primary.
+//   - Category feeds and topic pages match an exact value, then read newest
+//     first (CATEGORY_FEED_INDEX and TAG_FEED_INDEX in
+//     src/lib/mongodb/articles.ts). `articles` already has the category index;
+//     the tag index is the one large build here (826k articles, about 10 tags
+//     each, 2026-12-22). Prefer Atlas's own index build over --apply from a
+//     laptop: a dropped connection aborts the build. `articleCards` gets both
+//     while it is small, because lists move to it by themselves once its
+//     backfill completes. Until an index exists, its read walks the date index.
 //   - The saved list pages by (sessionId, createdAt, _id), and the bounded
 //     claim of legacy cookie rows reads by sessionId. Both need sessionId as
 //     an index prefix, which {articleId, sessionId} is not.
@@ -72,20 +71,18 @@ const PLAN = [
     key: { articleId: 1 },
     options: { name: "articleId_1" },
   },
-  {
-    // Category feeds (CATEGORY_FEED_INDEX in src/lib/mongodb/articles.ts) and
-    // the topic page's category branch.
-    collection: "articles",
-    key: { "engagement.interest_categories": 1, datePublished: -1, status: 1, moderationStatus: 1 },
-    options: { name: "interestCategories_datePublished" },
-  },
-  {
-    // The topic page's plain-tag branch. Enrichment writes tags as lowercase
-    // slug strings; without this index that `$or` branch is a collection scan.
-    collection: "articles",
+  // Category feeds, and the category half of a topic page.
+  ...["articles", "articleCards"].map((collection) => ({
+    collection,
+    key: { "engagement.interest_categories": 1, status: 1, moderationStatus: 1, datePublished: -1 },
+    options: { name: "interestCategories_status_moderation_datePublished" },
+  })),
+  // The tag half of a topic page.
+  ...["articles", "articleCards"].map((collection) => ({
+    collection,
     key: { "engagement.tags": 1, datePublished: -1, status: 1, moderationStatus: 1 },
     options: { name: "tags_datePublished" },
-  },
+  })),
 ];
 
 const sameKey = (a, b) => JSON.stringify(a) === JSON.stringify(b);

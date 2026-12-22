@@ -476,26 +476,32 @@ const POPULAR_CANDIDATE_POOL = 200
 export const FEED_INDEX = 'status_1_datePublished_-1'
 
 /**
- * The index a category-filtered feed reads: `{engagement.interest_categories: 1,
- * datePublished: -1, status: 1, moderationStatus: 1}` (see
- * scripts/ensure-engagement-indexes.mjs). status and moderationStatus follow the
- * date because the public filter is `$ne`: ahead of the date they would break the
- * index's date order and force an in-memory sort of the whole category.
+ * The index a category read seeks: `{engagement.interest_categories: 1,
+ * status: 1, moderationStatus: 1, datePublished: -1}`. It already exists on
+ * `articles`; nothing used it, because two things kept the planner off it.
  *
- * FEED_INDEX walks EVERY article newest-first and tests each one for the
- * category, so a reader whose categories are rare pays for a walk through the
- * whole corpus before the page fills. Measured 2026-12-17 on the live cluster
- * (789k articles, 14 GB): Performance Advisor ranked that walk the heaviest read
- * on the cluster. With the category leading and the date second, an equality on
- * one category streams in date order and stops at the page limit, however many
- * articles the collection holds, and an `$in` of several merges those streams.
+ *   - The category was a case-insensitive regex, which cannot seek an index.
+ *     Enrichment writes `interest_categories` as lowercase slugs from a closed
+ *     set, so an exact match finds the same rows.
+ *   - Visibility was `$ne`, a range that sits between the category and the date
+ *     and breaks the index's date order. VISIBLE_FILTER names the visible values
+ *     instead, so every key ahead of the date is an equality.
  *
- * That only works because the filter is an exact match. A case-insensitive
- * regex, which this read used before, cannot seek an index; enrichment writes
- * `interest_categories` as lowercase slugs from a closed set of 40
- * (mukoko-ingestion-pipeline `assembleCategories`), so the regex bought nothing.
+ * With both, the read merges one newest-first stream per value and stops at the
+ * limit: 100 keys and 100 documents for a 100-article page (measured on the live
+ * cluster 2026-12-22, 3 ms). FEED_INDEX walks EVERY article newest-first and
+ * tests each for the category, so a rare category read the whole corpus.
  */
-export const CATEGORY_FEED_INDEX = 'interestCategories_datePublished'
+export const CATEGORY_FEED_INDEX = 'interestCategories_status_moderation_datePublished'
+
+/**
+ * The index a topic page's tag read seeks: `{engagement.tags: 1,
+ * datePublished: -1, status: 1, moderationStatus: 1}`
+ * (scripts/ensure-engagement-indexes.mjs). The date comes second here because a
+ * tag has up to eight spellings, and each needs its own stream: with the two
+ * visibility fields ahead of the date there would be four streams per spelling.
+ */
+export const TAG_FEED_INDEX = 'tags_datePublished'
 
 /** Lowercase, trimmed category slugs, de-duplicated, empties dropped. */
 export function normaliseCategorySlugs(values: readonly string[]): string[] {
@@ -511,15 +517,23 @@ export function normaliseCategorySlugs(values: readonly string[]): string[] {
  * The exact spellings a topic slug is stored under.
  *
  * Enriched articles carry tag slugs (`zimbabwe-elections`). Articles enrichment
- * has not reached yet carry the feed's own category string (`Top Stories`,
- * `Business`). Listing the few spellings a slug can take keeps the read an
- * equality on an index instead of a case-insensitive regex, which cannot seek
- * one and turned every topic page into a walk through the last 30 days.
+ * has not reached yet carry the feed's own category string (`Top stories`,
+ * `Local News`, `Moyen-Orient`). Of the tags on 8,191 recent articles, 99.7% are
+ * lower, sentence, title or upper case (2026-12-22), so those four, spaced and
+ * hyphenated, keep the read an equality on an index instead of a
+ * case-insensitive regex, which cannot seek one.
  */
 export function topicSpellings(slug: string): string[] {
-  const spaced = slug.replace(/-/g, ' ')
-  const title = spaced.replace(/\b\p{L}/gu, (c) => c.toUpperCase())
-  return [...new Set([slug, spaced, title, spaced.toUpperCase()])]
+  const out = new Set<string>()
+  for (const form of [slug, slug.replace(/-/g, ' ')]) {
+    out.add(form)
+    out.add(form.charAt(0).toUpperCase() + form.slice(1))
+    // After a separator, not at `\b`: a word boundary also falls after an
+    // accented letter, which would write "Amériques" as "AmÉRiques".
+    out.add(form.replace(/(^|[\s-])(\p{L})/gu, (_, gap: string, c: string) => gap + c.toUpperCase()))
+    out.add(form.toUpperCase())
+  }
+  return [...out]
 }
 
 /** A hint naming an index that no longer exists fails the query outright. */
@@ -529,10 +543,12 @@ function isMissingHintError(err: unknown): boolean {
 }
 
 /**
- * Run a feed `find` against FEED_INDEX, and if that index has been dropped or
- * renamed, run it again unhinted rather than fail. A missing index must cost
- * speed, not the feed: the unhinted query is slow but correct. It is logged,
- * because a silent fallback would reinstate the slow path with nobody told.
+ * Run a feed `find` against the index it is written for, and if that index does
+ * not exist, run it again rather than fail. A missing index must cost speed, not
+ * the feed. A category or tag read falls back to the newest-first walk of
+ * FEED_INDEX, which is what it did before it had an index of its own, and only
+ * then to an unhinted read. It is logged, because a silent fallback would
+ * reinstate the slow path with nobody told.
  */
 async function findFeed<T>(
   col: Collection<MongoArticle>,
@@ -546,6 +562,10 @@ async function findFeed<T>(
     ).toArray()) as unknown as T[]
   } catch (err) {
     if (!isMissingHintError(err)) throw err
+    if (index !== FEED_INDEX) {
+      console.error(`[articles] feed index ${index} is missing; walking ${FEED_INDEX}`, err)
+      return findFeed<T>(col, filter, shape)
+    }
     console.error(`[articles] feed index ${index} is missing; reading unhinted`, err)
     return (await shape(
       col.find(filter, { projection: LIST_PROJECTION }),
@@ -641,16 +661,18 @@ export async function getArticles(params: {
   // Filter on the AI-classified categories (`engagement.interest_categories`,
   // an array of slugs) — NOT the legacy `articleSection`, which the collectors
   // hardcode to "general", so filtering on it returned everything-or-nothing and
-  // never matched a real category the nav surfaced. Case-insensitive so a nav
-  // slug matches regardless of how enrichment cased it.
+  // never matched a real category the nav surfaced. Exact slugs, lowercased:
+  // see CATEGORY_FEED_INDEX.
   const categorySlugs = normaliseCategorySlugs(categories?.length ? categories : category ? [category] : [])
   if (categorySlugs.length === 1) {
     filter['engagement.interest_categories'] = categorySlugs[0] as never
   } else if (categorySlugs.length > 1) {
     filter['engagement.interest_categories'] = { $in: categorySlugs } as never
   }
-  // A category feed seeks the category index; every other feed walks FEED_INDEX.
+  // A category feed seeks the category index, which needs visibility written as
+  // equalities; every other feed walks FEED_INDEX.
   const feedIndex = categorySlugs.length ? CATEGORY_FEED_INDEX : FEED_INDEX
+  if (categorySlugs.length) Object.assign(filter, VISIBLE_FILTER)
   if (countries?.length) {
     const sources = await db.collection<MongoFeedSource>('feedSources')
       .find({ countryCode: { $in: countries } }, { projection: { _id: 1 } })
@@ -675,6 +697,10 @@ export async function getArticles(params: {
       { datePublished: { $lt: at } },
       { datePublished: at, _id: { $lt: cursor.id } },
     ] as never
+    // The category index is hinted, and the planner does not turn the `$or`
+    // above into bounds on it: without this, each page would re-read every
+    // article already scrolled past.
+    if (categorySlugs.length) filter.datePublished = { $lte: at }
   }
 
   const col = db.collection<MongoArticle>(await listCollectionName(db))
@@ -879,6 +905,10 @@ const RELATED_VISIBLE = { status: { $ne: 'rejected' }, moderationStatus: { $ne: 
  */
 export const VISIBLE_STATUSES = ['approved', 'pending'] as const
 export const VISIBLE_MODERATION = ['active', 'flagged'] as const
+const VISIBLE_FILTER: Filter<MongoArticle> = {
+  status: { $in: [...VISIBLE_STATUSES] },
+  moderationStatus: { $in: [...VISIBLE_MODERATION] },
+}
 
 export async function getRelatedArticles(articleId: string, limit = 5): Promise<Article[]> {
   limit = clampInt(limit, 1, MAX_LIMIT, 5)
@@ -1015,8 +1045,7 @@ export async function searchArticles(
             {
               text: {
                 query,
-                // The body is not indexed (scripts/ensure-search-indexes.mjs).
-                path: ['headline', 'description'],
+                path: ['headline', 'description', 'articleBodyProcessed'],
                 fuzzy: { maxEdits: 1, prefixLength: 3 },
               },
             },
@@ -1217,10 +1246,24 @@ export function articlesFromApi(docs: unknown[], sources: unknown[]): Article[] 
 // ── Topic timeline (developing-story surface) ────────────────────────────────
 
 /**
- * Articles matching a topic slug across the enrichment surfaces — tag slugs
- * (string or object elements), AI-classified categories, and AI keywords —
- * within a recency window, newest first. Backs the /topic/[slug] timeline;
- * day-grouping happens in the component layer.
+ * Articles carrying a topic slug as a tag or as an AI category, within a recency
+ * window, newest first. Backs the /topic/[slug] timeline; day-grouping happens
+ * in the component layer.
+ *
+ * TWO READS, NOT ONE `$or`. Each is an exact match on its own index, streams
+ * newest first and stops at `limit`, however common the topic is. An `$or` over
+ * the two fields looks simpler and is not: the planner folds a tag's spellings
+ * into one index scan, gives up the date order, and fetches EVERY match to sort
+ * them (measured 2026-12-22 with the same shape on live indexes: 898 documents
+ * read for 100 returned, against 21 for 21 without the `$or`). "News" alone is
+ * on 30,000 articles a month at about 19 KB each.
+ *
+ * Tags are plain strings: no article holds the `{slug, name}` objects this used
+ * to look for (2026-12-22). `aiKeywords` is not read either: it has no index,
+ * and enrichment writes tags as slugs of those same keywords.
+ *
+ * No count: the page shows how many reports it found, which is the length of
+ * what was read, exact below `limit` and a floor at it.
  */
 export async function getTopicTimeline(
   slug: string,
@@ -1229,48 +1272,36 @@ export async function getTopicTimeline(
   const db = await getDb()
   const days = clampInt(params.days, 1, 90, 30)
   const limit = clampInt(params.limit, 1, MAX_LIMIT, 100)
-
-  // Exact spellings, not a case-insensitive regex: see `topicSpellings`.
-  const spellings = topicSpellings(slug)
-
-  const since = new Date(Date.now() - days * 86_400_000)
-  const filter: Filter<MongoArticle> = {
-    status: { $ne: 'rejected' },
-    moderationStatus: { $ne: 'removed' },
-    datePublished: { $gte: since },
-    // Every branch is an exact match on a field an index leads with
-    // (`tags_datePublished`, `tagSlug_…`, `tagName_…`, CATEGORY_FEED_INDEX), so
-    // the planner can answer the `$or` with one index scan per branch. A single
-    // branch with no index would turn the whole `$or` back into a scan.
-    //
-    // Before 2026-12-17 every branch was a case-insensitive regex, which cannot
-    // seek an index, so the only plan was a hinted walk of every article in the
-    // window, fetching each 20 KB document to test it: for a rare topic, the
-    // whole 30 days. The `aiKeywords` branch is gone: it had no index, and
-    // enrichment writes tags as slugs made from those same keywords
-    // (mukoko-ingestion-pipeline `assembleTags`).
-    $or: [
-      // engagement.tags elements are plain slugs/names or {slug, name} objects
-      { 'engagement.tags': { $in: spellings } },
-      { 'engagement.tags.slug': slug },
-      { 'engagement.tags.name': { $in: spellings } },
-      { 'engagement.interest_categories': slug },
-    ] as never,
-  }
+  const datePublished = { $gte: new Date(Date.now() - days * 86_400_000) }
 
   const col = db.collection<MongoArticle>(await listCollectionName(db))
+  const newest = (cursor: FindCursor<MongoArticle>) =>
+    cursor.sort({ datePublished: -1 }).limit(limit).maxTimeMS(QUERY_MAX_TIME_MS)
 
-  // Unhinted on purpose: a hint names ONE index, and an `$or` over four fields
-  // needs one per branch. With an equality leading each branch's index there is
-  // nothing for the planner to race. No count: the page shows how many reports it
-  // found, which is the length of what was read, exact below `limit` and a floor
-  // at it.
-  const docs = (await col
-    .find(filter, { projection: LIST_PROJECTION })
-    .sort({ datePublished: -1 } as never)
-    .limit(limit)
-    .maxTimeMS(QUERY_MAX_TIME_MS)
-    .toArray()) as unknown as MongoArticle[]
+  const [tagged, categorised] = await Promise.all([
+    findFeed<MongoArticle>(
+      col,
+      {
+        'engagement.tags': { $in: topicSpellings(slug) },
+        status: { $ne: 'rejected' },
+        moderationStatus: { $ne: 'removed' },
+        datePublished,
+      } as Filter<MongoArticle>,
+      newest,
+      TAG_FEED_INDEX,
+    ),
+    findFeed<MongoArticle>(
+      col,
+      { 'engagement.interest_categories': slug, ...VISIBLE_FILTER, datePublished } as Filter<MongoArticle>,
+      newest,
+      CATEGORY_FEED_INDEX,
+    ),
+  ])
+
+  // An article can carry the topic both ways; it is one report.
+  const docs = [...new Map([...tagged, ...categorised].map(d => [d._id, d])).values()]
+    .sort((a, b) => (b.datePublished?.getTime() ?? 0) - (a.datePublished?.getTime() ?? 0))
+    .slice(0, limit)
 
   const sourceIds = [...new Set(docs.map(d => d.feedSourceId))]
   const sources = await db.collection<MongoFeedSource>('feedSources')
