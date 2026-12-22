@@ -121,7 +121,9 @@ describe('LIST_PROJECTION — article bodies never ship in a list response', () 
 
     const article = await getArticleById('a1');
 
-    expect(articles.findCalls[0].projection).toBeUndefined();
+    // The list projection drops the bodies; the detail read keeps them and drops
+    // only the embedding, which no page renders.
+    expect(articles.findCalls[0].projection).toEqual({ embedding: 0 });
     expect(article?.content).toBe('Full text');
   });
 });
