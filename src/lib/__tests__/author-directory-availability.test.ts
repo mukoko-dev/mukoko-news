@@ -8,11 +8,12 @@ import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
  *
  * ## What happened
  *
- * `getBylineDirectory` runs a `$group` on `$author.name` over the attributed
- * corpus. `news.articles` carries eleven classic indexes and NOT ONE touches
- * `author`; neither Atlas Search index maps it either. Measured 2026-09-17 on a
- * direct connection the `$group` did not return within 60 seconds, so
- * `QUERY_MAX_TIME_MS` (15s) aborted it on every render.
+ * One `$group` counted every article for every byline, so its cost grew with
+ * the corpus. Measured 2026-09-17, and again on 2026-12-22 over 824,297
+ * articles, it did not return within 60 seconds, so `QUERY_MAX_TIME_MS` (15s)
+ * aborted it on every render. It is now a list of names plus a count for one
+ * byline (see `@/lib/mongodb/authors`); what these tests hold is that a read
+ * failing, for any reason, is never published as an answer.
  *
  * Every layer below it was individually reasonable and the composition was a
  * lie:
@@ -79,7 +80,8 @@ const TIMEOUT = new Error(
   'PlanExecutor error during aggregation :: caused by :: operation exceeded time limit'
 );
 
-const BYLINE_ROWS = [{ _id: 'Abubakar Ibrahim', articles: 323, newsroomIds: ['org-joy'] }];
+const NAME_ROWS = [{ _id: 'Abubakar Ibrahim' }];
+const IDENTITY_ROWS = [{ _id: 'Abubakar Ibrahim', articles: 323, newsroomIds: ['org-joy'] }];
 
 const FACET = [
   {
@@ -117,7 +119,7 @@ describe('a byline page over an unreachable corpus', () => {
     mockGetArticlesByIds.mockResolvedValue([]);
   });
 
-  it('says UNAVAILABLE, not not-found, when the directory read times out', async () => {
+  it('says UNAVAILABLE, not not-found, when the names read times out', async () => {
     // THE regression. `not-found` is a claim about a journalist; we have not
     // earned it, because we never managed to look.
     withArticles({ aggregate: [TIMEOUT] });
@@ -153,12 +155,12 @@ describe('a byline page over an unreachable corpus', () => {
     }
   });
 
-  it('does not cache a failed directory read over the next hour', async () => {
+  it('does not cache a failed names read over the next hour', async () => {
     // The amplification: `unstable_cache` memoises a resolved value for the full
     // TTL. A failed read that RETURNS an empty list is therefore served to every
     // author page for an hour; one that REJECTS is confined to the request that
     // hit it. Second call re-queries, and recovers.
-    const articles = withArticles({ aggregate: [TIMEOUT, BYLINE_ROWS, FACET] });
+    const articles = withArticles({ aggregate: [TIMEOUT, NAME_ROWS, IDENTITY_ROWS, FACET] });
     const getAuthorPageAction = await loadAction();
 
     await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({
@@ -170,26 +172,25 @@ describe('a byline page over an unreachable corpus', () => {
     expect(articles.aggregateCalls.length).toBeGreaterThan(1);
   });
 
-  it('still caches a directory read that succeeded', async () => {
-    // The flip side, so the fix above cannot be "stop caching". The directory is
-    // one scan of the corpus and it exists to be shared across every author
-    // page; re-running it per request is the failure this cache prevents.
-    const articles = withArticles({ aggregate: [BYLINE_ROWS, FACET, FACET] });
+  it('still caches a names read that succeeded', async () => {
+    // The flip side, so the fix above cannot be "stop caching". The names are
+    // one read shared across every author page.
+    const articles = withArticles({
+      aggregate: [NAME_ROWS, IDENTITY_ROWS, FACET, IDENTITY_ROWS, FACET],
+    });
     const getAuthorPageAction = await loadAction();
 
     await getAuthorPageAction('abubakar-ibrahim');
     await getAuthorPageAction('abubakar-ibrahim');
 
-    const directoryReads = articles.aggregateCalls.filter((call) =>
-      JSON.stringify(call.pipeline).includes('$author.name')
-    );
-    expect(directoryReads).toHaveLength(1);
+    const nameReads = articles.aggregateCalls.filter((call) => '$group' in (call.pipeline[0] as object));
+    expect(nameReads).toHaveLength(1);
   });
 
-  it('still says not-found when the directory was read and carries no such byline', async () => {
+  it('still says not-found when the names were read and carry no such byline', async () => {
     // `unavailable` must not become the answer to everything — a 404 that never
     // fires is as useless as one that always does.
-    withArticles({ aggregate: [BYLINE_ROWS] });
+    withArticles({ aggregate: [NAME_ROWS] });
     const getAuthorPageAction = await loadAction();
 
     await expect(getAuthorPageAction('nobody-at-all')).resolves.toEqual({
@@ -197,11 +198,20 @@ describe('a byline page over an unreachable corpus', () => {
     });
   });
 
-  it('says unavailable when the PROFILE read fails under a directory that worked', async () => {
+  it('says unavailable when the IDENTITY read fails under a name list that worked', async () => {
+    withArticles({ aggregate: [NAME_ROWS, TIMEOUT] });
+    const getAuthorPageAction = await loadAction();
+
+    await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({
+      status: 'unavailable',
+    });
+  });
+
+  it('serves the page with profile.ok false when only the PROFILE read fails', async () => {
     // The other half of the same defect: the byline resolves, so the page is
     // real, and its article list comes back empty from a timeout. `profile.ok`
     // is what stops the page printing "0 articles" over a real person's name.
-    withArticles({ aggregate: [BYLINE_ROWS, TIMEOUT] });
+    withArticles({ aggregate: [NAME_ROWS, IDENTITY_ROWS, TIMEOUT] });
     const getAuthorPageAction = await loadAction();
 
     const result = await getAuthorPageAction('abubakar-ibrahim');

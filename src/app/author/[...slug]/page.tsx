@@ -35,16 +35,14 @@ import { getFullUrl } from '@/lib/constants'
  * distinction rather than hiding it behind the URL.
  *
  * ISR at an hour: a byline's article list moves when they file, which is a
- * timescale of hours, and the read behind it is the slowest in the app — a
- * covered scan of ~58,700 index keys, measured at 11.06 s warm on the live
- * cluster (see `@/lib/mongodb/authors`).
+ * timescale of hours (the reads behind it are in `@/lib/mongodb/authors`).
  *
  * ## An outage is not an answer about a journalist
  *
- * That scan times out today, and until this was fixed every byline page on the
- * platform answered 'Byline not found'. `notFound()` is a CLAIM — that this
+ * The byline read has timed out before, and every byline page on the platform
+ * answered 'Byline not found'. `notFound()` is a CLAIM — that this
  * platform carries no such byline — and it is only ours to make when we
- * actually read the directory. So the three outcomes of
+ * actually read the bylines. So the three outcomes of
  * `getAuthorPageAction` get three different responses, and the failing one is
  * deliberately the loudest:
  *
@@ -76,12 +74,9 @@ export const revalidate = 3600
  * The function gets long enough for this route's own timeouts to be the ones
  * that fire.
  *
- * Without this, the platform default applies, and it is shorter than the work:
- * the directory read measured **11.06 s** warm on the live cluster (a covered
- * `IXSCAN`, `totalDocsExamined: 0` — the index is not the problem, the M20's
- * two burstable vCPU are), and a cold render does that read AND the profile
- * read, each bounded at `QUERY_MAX_TIME_MS` (15 s), so the worst case is ~30 s
- * of database time before rendering starts.
+ * A cold render makes three reads in a row (names, identity, profile), each
+ * bounded at `QUERY_MAX_TIME_MS` (15 s), so the worst case is ~45 s of database
+ * time before rendering starts. Measured, the first two take under a second.
  *
  * ⚠️ **The point is the ORDERING, not the headroom.** Every failure path on
  * this route is built on our own bound firing: `maxTimeMS` aborts, the reader
@@ -93,7 +88,7 @@ export const revalidate = 3600
  * shorter `maxDuration` than the query bound would quietly reinstate exactly
  * the failure the byline fix was written to remove.
  *
- * 60 s is the smallest value that clears that ~30 s worst case with room for
+ * 60 s is the smallest value that clears that ~45 s worst case with room for
  * connection setup and render, and it is at or below the cap on every Vercel
  * plan, so it cannot fail a deploy. It is a ceiling, not a target: a warm ISR
  * hit still returns in milliseconds, and nothing here waits longer than it
@@ -135,7 +130,7 @@ const loadPage = cache(
  * The route's own unavailability error.
  *
  * Named so it is greppable in the Vercel log next to the
- * `[authors.getBylineDirectory]` line that caused it; the reader only ever sees
+ * `[authors.getByline…]` line that caused it; the reader only ever sees
  * `app/error.tsx`.
  */
 class BylineDirectoryUnavailable extends Error {
@@ -347,17 +342,17 @@ export default async function AuthorRoute({ params }: AuthorRouteProps) {
       </header>
 
       {!profile.ok ? (
-        /* The profile read failed on its own — the directory answered, so the
-           byline is real and HAS published. Zero here is our outage, never a
-           finding about them, and `profile.ok` is what makes that a fact rather
-           than an inference from an empty list. */
+        /* The profile read failed on its own — the byline was found, so it is
+           real and HAS published. Zero here is our outage, never a finding
+           about them, and `profile.ok` is what makes that a fact rather than an
+           inference from an empty list. */
         <p className="text-sm text-text-secondary">
           We could not load this byline&rsquo;s articles just now. Please try again shortly.
         </p>
       ) : profile.total === 0 ? (
         /* The read SUCCEEDED and found nothing — a desk scoped to a newsroom it
-           has stopped filing to, or a byline whose last article has aged out of
-           the window since the hourly directory was built. That is a real
+           has stopped filing to, or a byline whose last article aged out
+           of the window between the two reads. That is a real
            answer, and it is a different sentence. */
         <p className="text-sm text-text-secondary">
           No articles under this byline in the last{' '}

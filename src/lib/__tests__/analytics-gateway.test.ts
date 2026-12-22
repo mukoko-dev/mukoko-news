@@ -85,6 +85,9 @@ describe('the console query', () => {
 
   it('still requires a signed-in viewer before any read', async () => {
     configure()
+    // Two queued mocks of one path resolve in parallel in Vitest 4, so the one
+    // from `beforeEach` could win. An unmock between them keeps them in order.
+    vi.doUnmock('@/lib/auth/guard')
     vi.doMock('@/lib/auth/guard', () => ({
       requireViewer: vi.fn(async () => {
         throw new Error('NEXT_REDIRECT')
