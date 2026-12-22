@@ -880,22 +880,42 @@ export async function getArticleById(id: string): Promise<Article | null> {
   return resolveArticleDetail(doc)
 }
 
-/**
- * The fields the related-articles read needs from its seed — and nothing else.
- * The seed used to be read whole: ~25 KB of three bodies and the embedding, on
- * every article view, to use the embedding alone.
- */
-const RELATED_SEED_PROJECTION = { embedding: 1, feedSourceId: 1, articleSection: 1 } as const
+/** The fields the related-articles read needs from its seed, and nothing else. */
+const RELATED_SEED_PROJECTION = {
+  headline: 1,
+  'engagement.tags': 1,
+  'engagement.interest_categories': 1,
+  feedSourceId: 1,
+  articleSection: 1,
+} as const
+
+/** What ranking a candidate needs. The three that win are then read as cards. */
+const RELATED_CANDIDATE_PROJECTION = {
+  headline: 1,
+  datePublished: 1,
+  'engagement.tags': 1,
+  'engagement.interest_categories': 1,
+} as const
 
 /**
- * Who may appear in a related rail. A `$match` AFTER the vector search, never a
- * `$vectorSearch.filter`: a filter on a path the index does not declare as a
- * filter field rejects the whole stage, and `moderationStatus` is not declared
- * on `articles_vector_search` — which is how this read failed ~2k times on
- * 2026-10-02, each one an empty "Related" section. Post-filtering a dozen
- * candidates costs nothing, so `$ne` is harmless here.
+ * Budget for each related read. The rail is optional and below the fold: a
+ * healthy read takes milliseconds, so one that has not answered by now is not
+ * worth holding a request open for.
  */
-const RELATED_VISIBLE = { status: { $ne: 'rejected' }, moderationStatus: { $ne: 'removed' } } as const
+export const RELATED_MAX_TIME_MS = 3000
+
+/** Tags looked up per article. Articles carry about ten; each costs one small read. */
+const RELATED_MAX_TAGS = 8
+
+/** Newest articles read per tag and for the category. */
+export const RELATED_PER_TAG = 12
+
+/**
+ * What sharing the article's first category is worth, on the scale of
+ * `tagRarity`. The rail is headed "More in <that category>", so it has to beat
+ * a tag every publisher uses ("news") and lose to one that names the story.
+ */
+const RELATED_CATEGORY_WEIGHT = 3
 
 /**
  * The values a visible article can hold, as an equality list the planner can
@@ -910,40 +930,146 @@ const VISIBLE_FILTER: Filter<MongoArticle> = {
   moderationStatus: { $in: [...VISIBLE_MODERATION] },
 }
 
+type RelatedCandidate = Pick<MongoArticle, '_id' | 'headline' | 'datePublished' | 'engagement'>
+
+/** The string entries of a tag or category array, trimmed of empties and repeats. */
+function stringEntries(entries: ReadonlyArray<unknown> | undefined): string[] {
+  return [...new Set((entries ?? []).filter((e): e is string => typeof e === 'string' && e.trim() !== ''))]
+}
+
+/**
+ * How much a shared tag says, from how long its newest articles took to arrive.
+ *
+ * Counting shared tags is not enough: a story tagged `news` and `avram-glazer`
+ * shares one tag with every `news` article and one with the few that are about
+ * the same man. Twelve `news` articles arrive within the hour (about 1), twelve
+ * on one football club in a day (about 5), and a name that fills no list at all
+ * is as specific as a tag gets.
+ */
+function tagRarity(newest: RelatedCandidate[], now: number): number {
+  const oldest = newest[newest.length - 1]?.datePublished?.getTime()
+  if (newest.length < RELATED_PER_TAG || oldest === undefined) return 12
+  return Math.min(12, Math.log2(1 + Math.max(0, now - oldest) / 3_600_000))
+}
+
+/**
+ * Pick the related stories from the newest articles on each of the seed's tags
+ * and on its category. Ordered by the summed rarity of the tags they share,
+ * then newest. One story per headline: wire copy runs under the same headline
+ * at several publishers, and three copies of it are one suggestion.
+ */
+export function rankRelated(
+  seed: { _id: string; headline?: string },
+  byTag: Array<{ tag: string; articles: RelatedCandidate[] }>,
+  category: { slug: string; articles: RelatedCandidate[] } | null,
+  limit: number,
+  now = Date.now(),
+): string[] {
+  const weights = new Map(byTag.map(({ tag, articles }) => [tag, tagRarity(articles, now)]))
+  const candidates = new Map(
+    [...byTag.flatMap((t) => t.articles), ...(category?.articles ?? [])].map((c) => [c._id, c]),
+  )
+  candidates.delete(seed._id)
+
+  const scored = [...candidates.values()].map((c) => {
+    let score = 0
+    for (const tag of stringEntries(c.engagement?.tags)) score += weights.get(tag) ?? 0
+    if (category && stringEntries(c.engagement?.interest_categories).includes(category.slug)) {
+      score += RELATED_CATEGORY_WEIGHT
+    }
+    return { c, score }
+  })
+  scored.sort(
+    (a, b) => b.score - a.score || (b.c.datePublished?.getTime() ?? 0) - (a.c.datePublished?.getTime() ?? 0),
+  )
+
+  const key = (headline?: string) => headline?.trim().toLowerCase() ?? ''
+  const seen = new Set([key(seed.headline)])
+  const picked: string[] = []
+  for (const { c } of scored) {
+    if (picked.length === limit) break
+    const headline = key(c.headline)
+    if (seen.has(headline)) continue
+    seen.add(headline)
+    picked.push(c._id)
+  }
+  return picked
+}
+
+/**
+ * Stories related to an article: the newest that share its tags and category.
+ *
+ * This was an Atlas Vector Search over every article's embedding. By December
+ * the index held 837,589 vectors, about 3.4 GB, more than the M20 can keep in
+ * memory beside the database, so a search read the graph from disk. One took
+ * 23.5 s on the live cluster (2026-12-22) against our 15 s limit; the rail came
+ * back empty on about 200 article views an hour, and each failure kept the
+ * shared cluster's disk busy for the full 15 s.
+ *
+ * The indexes topic pages already use answer this instead: one short
+ * newest-first read per tag, 12 keys and 12 documents each. It is a stand-in.
+ * Similar-by-meaning belongs in Doris (owner, 2026-12-18), and
+ * `viaGateway('articles.related')` is where that takes over.
+ */
 export async function getRelatedArticles(articleId: string, limit = 5): Promise<Article[]> {
   limit = clampInt(limit, 1, MAX_LIMIT, 5)
   const db = await getDb()
-  const article = await db
-    .collection<MongoArticle>('articles')
-    .findOne({ _id: articleId }, { projection: RELATED_SEED_PROJECTION, maxTimeMS: QUERY_MAX_TIME_MS })
+  // Always `articles`, not `listCollectionName`: the tag index lives here, and
+  // these reads are only cheap on an index.
+  const col = db.collection<MongoArticle>('articles')
+  const article = await col.findOne(
+    { _id: articleId },
+    { projection: RELATED_SEED_PROJECTION, maxTimeMS: RELATED_MAX_TIME_MS },
+  )
   if (!article) return []
 
-  let docs: MongoArticle[]
-
-  if (article.embedding?.length) {
-    // Semantic similarity via Atlas Vector Search. Over-fetched, because the
-    // visibility gate and the self-exclusion run after the search.
-    const pipeline = [
-      {
-        $vectorSearch: {
-          index: 'articles_vector_search',
-          path: 'embedding',
-          queryVector: article.embedding,
-          numCandidates: Math.max(100, limit * 20),
-          limit: limit * 4 + 1,
-        },
-      },
-      { $match: { _id: { $ne: articleId } } },
-      { $match: RELATED_VISIBLE },
-      { $limit: limit },
-      { $project: LIST_PROJECTION },
-    ]
-    docs = await db
-      .collection<MongoArticle>('articles')
-      .aggregate<MongoArticle>(pipeline, { maxTimeMS: QUERY_MAX_TIME_MS })
+  // Unlike `findFeed`, a missing index is not worked around by walking the date
+  // index: eight of those walks is the slow read this replaced. The stream comes
+  // back empty, it is logged, and the publisher's own stories fill the rail.
+  const failures: unknown[] = []
+  const newest = (filter: Filter<MongoArticle>, index: string): Promise<RelatedCandidate[]> =>
+    col
+      .find({ ...filter, ...VISIBLE_FILTER } as Filter<MongoArticle>, { projection: RELATED_CANDIDATE_PROJECTION })
+      .hint(index)
+      .sort({ datePublished: -1 })
+      .limit(RELATED_PER_TAG)
+      .maxTimeMS(RELATED_MAX_TIME_MS)
       .toArray()
-  } else {
-    // Fallback: same section, same source, recent.
+      .catch((err: unknown) => {
+        failures.push(err)
+        return []
+      })
+
+  const tags = stringEntries(article.engagement?.tags).slice(0, RELATED_MAX_TAGS)
+  const slug = stringEntries(article.engagement?.interest_categories)[0]
+  const [byTag, inCategory] = await Promise.all([
+    Promise.all(
+      tags.map(async (tag) => ({
+        tag,
+        articles: await newest({ 'engagement.tags': tag } as Filter<MongoArticle>, TAG_FEED_INDEX),
+      })),
+    ),
+    slug
+      ? newest({ 'engagement.interest_categories': slug } as Filter<MongoArticle>, CATEGORY_FEED_INDEX)
+      : Promise.resolve([]),
+  ])
+  if (failures.length) {
+    console.error(`[articles] ${failures.length} related reads failed for ${articleId}`, failures[0])
+  }
+
+  const ids = rankRelated(article, byTag, slug ? { slug, articles: inCategory } : null, limit)
+  const picked = ids.length
+    ? await col
+        .find({ _id: { $in: ids } }, { projection: LIST_PROJECTION })
+        .maxTimeMS(RELATED_MAX_TIME_MS)
+        .toArray()
+    : []
+  const byId = new Map(picked.map((d) => [d._id, d]))
+  const docs = ids.flatMap((id) => byId.get(id) ?? [])
+
+  if (docs.length < limit) {
+    // Nothing shares a tag or category yet, which is normal for the few minutes
+    // before enrichment: the same publisher's latest.
     //
     // The visibility test is written as the LIVE values ($in), not as "not the
     // hidden one" ($ne). Same rows, but `$ne` is a range the planner cannot put
@@ -952,24 +1078,26 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
     // Guardian: 823 keys and 823 ~18 KB documents, 1.8 s). With `$in` the
     // section/source index answers in date order: 9 keys, 34 ms.
     const filter: Filter<MongoArticle> = {
-      _id: { $ne: articleId },
-      status: { $in: [...VISIBLE_STATUSES] },
-      moderationStatus: { $in: [...VISIBLE_MODERATION] },
+      _id: { $nin: [articleId, ...docs.map((d) => d._id)] },
+      ...VISIBLE_FILTER,
       feedSourceId: article.feedSourceId,
     }
     if (article.articleSection) filter.articleSection = article.articleSection
-    docs = await db.collection<MongoArticle>(await listCollectionName(db))
-      .find(filter, { projection: LIST_PROJECTION })
-      .sort({ datePublished: -1 })
-      .limit(limit)
-      .maxTimeMS(QUERY_MAX_TIME_MS)
-      .toArray()
+    docs.push(
+      ...(await db
+        .collection<MongoArticle>(await listCollectionName(db))
+        .find(filter, { projection: LIST_PROJECTION })
+        .sort({ datePublished: -1 })
+        .limit(limit - docs.length)
+        .maxTimeMS(RELATED_MAX_TIME_MS)
+        .toArray()),
+    )
   }
 
   const sourceIds = [...new Set(docs.map(d => d.feedSourceId))]
   const sources = await db.collection<MongoFeedSource>('feedSources')
     .find({ _id: { $in: sourceIds } })
-    .maxTimeMS(QUERY_MAX_TIME_MS)
+    .maxTimeMS(RELATED_MAX_TIME_MS)
     .toArray()
   const sourceMap = new Map(sources.map(s => [s._id, s]))
 

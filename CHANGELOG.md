@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — related stories missing from article pages (2026-12-22, refs #325)
+
+- **Related stories no longer run a vector search over every article.** `articles_vector_search` has grown to 837,589 vectors, about 3.4 GB, which an M20 cannot keep in memory beside the database, so a search read from disk: 23.5 s for one on the live cluster, against a 15 s limit. About 200 article views an hour waited 15 s and got no related stories. The rail now shows the newest articles sharing the story's tags and category, read from the two indexes topic pages use (`tags_datePublished`, `interestCategories_status_moderation_datePublished`), 12 articles per tag. A tag counts for more the rarer it is, so `news` cannot outrank a person's name. Each read stops at 3 s. This stands in until related stories move to Doris.
+
 ### Fixed — topic pages saying "temporarily unavailable" (2026-12-22, refs #325)
 
 - **A topic page reads the articles on its topic, not the last 30 days of everything.** Tags and categories were matched with case-insensitive regexes, which cannot seek an index, so each page walked every recent article until the 15 s limit cut it off. They are now two exact matches, tags and AI category, each streaming newest first from its own index and stopping at the page limit. The tag read needs a new index on `articles`, `tags_datePublished` (`scripts/ensure-engagement-indexes.mjs`, owner sign-off); until it exists, tag reads walk the date index as before.
