@@ -1,14 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { mockDirectory, mockProfile, mockOrgMap, mockSources } = vi.hoisted(() => ({
-  mockDirectory: vi.fn(),
+const { mockNames, mockIdentity, mockProfile, mockOrgMap, mockSources } = vi.hoisted(() => ({
+  mockNames: vi.fn(),
+  mockIdentity: vi.fn(),
   mockProfile: vi.fn(),
   mockOrgMap: vi.fn(),
   mockSources: vi.fn(),
 }));
 
 vi.mock('@/lib/mongodb/authors', () => ({
-  getBylineDirectory: mockDirectory,
+  getBylineNames: mockNames,
+  getBylineIdentity: mockIdentity,
   getAuthorProfile: mockProfile,
 }));
 vi.mock('@/lib/mongodb/organizations', () => ({ getPublisherOrganizationMap: mockOrgMap }));
@@ -69,7 +71,11 @@ const EMPTY_PROFILE = {
 describe('getAuthorPageAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockDirectory.mockResolvedValue({ ok: true, bylines: [PERSON, DESK] });
+    mockNames.mockResolvedValue({ ok: true, names: [...PERSON.variants, ...DESK.variants] });
+    mockIdentity.mockImplementation(async (slug: string, variants: string[]) => ({
+      ok: true,
+      identity: variants.length ? [PERSON, DESK].find((b) => b.slug === slug) : undefined,
+    }));
     mockProfile.mockResolvedValue(EMPTY_PROFILE);
     mockSources.mockResolvedValue([{ id: 'src-joy-news', name: 'Joy News' }]);
     mockOrgMap.mockResolvedValue(
@@ -134,20 +140,40 @@ describe('getAuthorPageAction', () => {
     await expect(getAuthorPageAction('nobody-at-all')).resolves.toEqual({ status: 'not-found' });
   });
 
-  it('does NOT 404 when the directory read failed — it reports unavailable', async () => {
+  it('looks up only the spellings that fold to the slug', async () => {
+    await getAuthorPageAction('Abubakar-Ibrahim');
+    expect(mockIdentity).toHaveBeenCalledWith('abubakar-ibrahim', PERSON.variants);
+  });
+
+  it('does NOT 404 when the names read failed — it reports unavailable', async () => {
     // ⚠️ This test used to assert the opposite, and it passed throughout the
     // outage it was written to prevent. A 404 is the platform stating that a
     // named journalist does not exist; we are only entitled to say that when we
-    // read the directory and they were not in it. A failed read is `ok: false`,
+    // read the bylines and they were not there. A failed read is `ok: false`,
     // and the caller owes the reader a 5xx, not a verdict.
-    mockDirectory.mockResolvedValue({ ok: false, bylines: [] });
+    mockNames.mockResolvedValue({ ok: false, names: [] });
     await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({
       status: 'unavailable',
     });
   });
 
-  it('still 404s a byline missing from a directory that read fine', async () => {
-    mockDirectory.mockResolvedValue({ ok: true, bylines: [] });
+  it('does NOT 404 when the identity read failed either', async () => {
+    mockIdentity.mockResolvedValue({ ok: false });
+    await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({
+      status: 'unavailable',
+    });
+  });
+
+  it('404s a byline whose articles are all hidden or out of the window', async () => {
+    // The name list is unfiltered, so a rejected article's byline is in it.
+    mockIdentity.mockResolvedValue({ ok: true });
+    await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({
+      status: 'not-found',
+    });
+  });
+
+  it('still 404s a byline missing from a name list that read fine', async () => {
+    mockNames.mockResolvedValue({ ok: true, names: [] });
     await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({
       status: 'not-found',
     });

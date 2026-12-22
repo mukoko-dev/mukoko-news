@@ -16,28 +16,21 @@ vi.mock('@/lib/mongodb/articles', () => ({ getArticlesByIds: mockGetArticlesById
 import {
   AUTHOR_WINDOW_DAYS,
   getAuthorProfile,
-  getBylineDirectory,
+  getBylineIdentity,
+  getBylineNames,
 } from '@/lib/mongodb/authors';
 
 /**
  * Mocked at the driver seam so these assert on the PIPELINE that was issued.
  *
- * That matters more here than usual. `news.articles` carries no index on
- * `author.name` (measured 2026-09-10, re-confirmed 2026-09-17), so the shape of
- * the match is the whole cost of the page and none of it shows up in the
- * returned value.
- *
- * ⚠️ This block used to say the windowed match "rides
- * `status_1_datePublished_-1` as a range seek". It does not — `VISIBLE` opens
- * with `status: {$ne: 'rejected'}`, a range on the index's leading key, and the
- * window is wider than the corpus. See the module header. The assertions below
- * are unchanged: an equality match and a bounded window are still the shapes an
- * index COULD serve, which is the point of holding them in place.
+ * That matters more here than usual: the shape of each pipeline decides whether
+ * MongoDB reads one key per byline or one per article, and none of it shows up
+ * in the returned value.
  */
-describe('getBylineDirectory', () => {
+describe('getBylineNames', () => {
   let articles: CollectionStub;
 
-  function stub(rows: unknown[]) {
+  function stub(rows: unknown[] | Error) {
     articles = collectionStub({ aggregate: [rows] });
     mockGetDb.mockResolvedValue(dbStub({ articles }));
   }
@@ -46,38 +39,80 @@ describe('getBylineDirectory', () => {
     vi.clearAllMocks();
   });
 
-  it('groups on author.name, never on the author sub-document', () => {
-    // `author` is a Schema.org object. Grouping on `$author` groups by the whole
-    // object and renders every row as "[object Object]" — a bug already on
-    // record in `getTrendingAuthors`, which this read must not repeat.
+  it('puts nothing in front of the group, so its cost does not grow with the corpus', async () => {
+    // THE regression (2026-12-22): a `$match` here, on anything but the name,
+    // makes MongoDB walk one index key per article instead of one per byline.
+    // At 824,297 articles that never finished, and author pages answered 500.
     stub([]);
-    return getBylineDirectory().then(() => {
-      const { pipeline } = articles.aggregateCalls[0];
-      const group = pipeline.find((s) => '$group' in (s as object)) as {
-        $group: { _id: unknown };
-      };
-      expect(group.$group._id).toBe('$author.name');
-    });
+    await getBylineNames();
+    expect(articles.aggregateCalls).toHaveLength(1);
+    expect(articles.aggregateCalls[0].pipeline[0]).toEqual({ $group: { _id: '$author.name' } });
   });
 
-  it('names its covering index, so the planner does not race six candidates', async () => {
-    // The planner picks this index anyway, but only after a trial of six plans,
-    // and under load the trial ran into maxTimeMS (explain, 2026-12-11).
+  it('bounds the read', async () => {
     stub([]);
-    await getBylineDirectory();
+    await getBylineNames();
+    expect(articles.aggregateCalls[0].options).toMatchObject({ maxTimeMS: 5000 });
+  });
+
+  it('returns names exactly as stored, dropping what is not a name', async () => {
+    // Untrimmed on purpose: these are matched against the stored value.
+    stub([{ _id: ' Mary Moyo' }, { _id: null }, { _id: '  ' }, { _id: 'Tom Hunt' }]);
+    await expect(getBylineNames()).resolves.toEqual({ ok: true, names: [' Mary Moyo', 'Tom Hunt'] });
+  });
+
+  it('reports ok:false when the cluster cannot be reached, never a bare empty list', async () => {
+    mockGetDb.mockRejectedValue(new Error('mongo down'));
+    await expect(getBylineNames()).resolves.toEqual({ ok: false, names: [] });
+  });
+
+  it('reports ok:false when the aggregation itself times out', async () => {
+    stub(new Error('operation exceeded time limit'));
+    await expect(getBylineNames()).resolves.toEqual({ ok: false, names: [] });
+  });
+});
+
+describe('getBylineIdentity', () => {
+  let articles: CollectionStub;
+
+  function stub(...results: Array<unknown[] | Error>) {
+    articles = collectionStub({ aggregate: results });
+    mockGetDb.mockResolvedValue(dbStub({ articles }));
+  }
+
+  function match() {
+    return (articles.aggregateCalls[0].pipeline[0] as { $match: Record<string, unknown> }).$match;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('counts only the spellings it was given', async () => {
+    stub([]);
+    await getBylineIdentity('mary-moyo', ['Mary Moyo', 'MARY MOYO']);
+    expect(match()['author.name']).toEqual({ $in: ['Mary Moyo', 'MARY MOYO'] });
+  });
+
+  it('asks nothing of the database for a slug no name folds to', async () => {
+    stub([]);
+    await expect(getBylineIdentity('nobody', [])).resolves.toEqual({ ok: true });
+    expect(articles.aggregateCalls).toHaveLength(0);
+  });
+
+  it('names its covering index, so the planner does not race the others', async () => {
+    stub([]);
+    await getBylineIdentity('mary-moyo', ['Mary Moyo']);
     expect(articles.aggregateCalls[0].options).toMatchObject({
       hint: 'authorName_1_datePublished_-1_covering',
     });
   });
 
   it('reads unhinted rather than failing when that index has been dropped', async () => {
-    articles = collectionStub({
-      aggregate: [new Error('hint provided does not correspond to an existing index'), []],
-    });
-    mockGetDb.mockResolvedValue(dbStub({ articles }));
+    stub(new Error('hint provided does not correspond to an existing index'), []);
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const result = await getBylineDirectory();
+    const result = await getBylineIdentity('mary-moyo', ['Mary Moyo']);
 
     expect(result.ok).toBe(true);
     expect(articles.aggregateCalls).toHaveLength(2);
@@ -87,93 +122,54 @@ describe('getBylineDirectory', () => {
   it('windows the read on the documented number of days', async () => {
     stub([]);
     const before = Date.now();
-    await getBylineDirectory();
+    await getBylineIdentity('mary-moyo', ['Mary Moyo']);
 
-    const match = articles.aggregateCalls[0].pipeline[0] as {
-      $match: { datePublished: { $gte: Date } };
-    };
-    const days = (before - match.$match.datePublished.$gte.getTime()) / 86_400_000;
-    expect(days).toBeCloseTo(AUTHOR_WINDOW_DAYS, 1);
+    const since = (match().datePublished as { $gte: Date }).$gte;
+    expect((before - since.getTime()) / 86_400_000).toBeCloseTo(AUTHOR_WINDOW_DAYS, 1);
   });
 
   it('excludes rejected and removed articles', async () => {
     stub([]);
-    await getBylineDirectory();
-    const first = JSON.stringify(articles.aggregateCalls[0].pipeline[0]);
-    expect(first).toContain('rejected');
-    expect(first).toContain('removed');
+    await getBylineIdentity('mary-moyo', ['Mary Moyo']);
+    expect(match().status).toEqual({ $ne: 'rejected' });
+    expect(match().moderationStatus).toEqual({ $ne: 'removed' });
   });
 
-  it('folds spellings of one byline onto a single page', async () => {
-    // 188 of 3,600 folded keys carry more than one raw spelling on the live
-    // corpus. Left unfolded they are separate pages, each showing a fraction of
-    // the journalist's work and neither saying so.
+  it('folds spellings of one byline onto one identity', async () => {
     stub([
       { _id: 'Abubakar Ibrahim', articles: 300, newsroomIds: ['org-joy'] },
-      { _id: 'abubakar ibrahim', articles: 23, newsroomIds: ['org-bd', null] },
+      { _id: ' abubakar ibrahim', articles: 23, newsroomIds: ['org-bd', 'org-joy', null] },
     ]);
 
-    const [entry] = (await getBylineDirectory()).bylines;
-    expect(entry.slug).toBe('abubakar-ibrahim');
-    expect(entry.articles).toBe(323);
-    expect(entry.variants).toEqual(['Abubakar Ibrahim', 'abubakar ibrahim']);
-    // Both newsrooms, and the unresolved one dropped rather than counted as a
-    // newsroom called "null".
-    expect(entry.newsroomIds).toEqual(['org-joy', 'org-bd']);
-  });
-
-  it('names the byline by its most-published spelling', async () => {
-    stub([
-      { _id: 'MARY MOYO', articles: 90, newsroomIds: [] },
-      { _id: 'Mary Moyo', articles: 4, newsroomIds: [] },
-    ]);
-    expect((await getBylineDirectory()).bylines[0].name).toBe('MARY MOYO');
+    const { identity } = await getBylineIdentity('abubakar-ibrahim', ['Abubakar Ibrahim', ' abubakar ibrahim']);
+    expect(identity).toEqual({
+      slug: 'abubakar-ibrahim',
+      // The most-published spelling: the rows arrive count-descending.
+      name: 'Abubakar Ibrahim',
+      // As stored, stray space included, or the profile read would miss it.
+      variants: ['Abubakar Ibrahim', ' abubakar ibrahim'],
+      articles: 323,
+      // Each newsroom once, and the unresolved one dropped rather than counted
+      // as a newsroom called "null".
+      newsroomIds: ['org-joy', 'org-bd'],
+      desk: false,
+    });
   });
 
   it('marks a desk byline as a desk', async () => {
-    stub([
-      { _id: 'Staff Reporter', articles: 198, newsroomIds: ['a', 'b'] },
-      { _id: 'Abubakar Ibrahim', articles: 323, newsroomIds: ['c'] },
-    ]);
-    const { bylines } = await getBylineDirectory();
-    expect(bylines.find((e) => e.slug === 'staff-reporter')?.desk).toBe(true);
-    expect(bylines.find((e) => e.slug === 'abubakar-ibrahim')?.desk).toBe(false);
+    stub([{ _id: 'Staff Reporter', articles: 198, newsroomIds: ['a', 'b'] }]);
+    const { identity } = await getBylineIdentity('staff-reporter', ['Staff Reporter']);
+    expect(identity?.desk).toBe(true);
   });
 
-  it('drops a byline that folds to no address at all', async () => {
-    // Bucketing these under an empty slug would merge unrelated bylines into one
-    // page reachable at `/author/`.
-    stub([{ _id: '---', articles: 5, newsroomIds: [] }]);
-    // Empty, and `ok` — we looked, and this byline has no address. That is a
-    // different statement from the one below, and the flag is the difference.
-    await expect(getBylineDirectory()).resolves.toEqual({ ok: true, bylines: [] });
+  it('finds nobody when no visible article carries the byline', async () => {
+    stub([]);
+    await expect(getBylineIdentity('mary-moyo', ['Mary Moyo'])).resolves.toEqual({ ok: true });
   });
 
-  /**
-   * The regression that started this.
-   *
-   * `news.articles` has no index on `author.name`, so this `$group` is a scan
-   * of the whole collection; measured 2026-09-17 it did not return in 60s and
-   * `QUERY_MAX_TIME_MS` aborts it at 15. The read is fail-soft, which is right
-   * — but an empty list is ALSO what a corpus with no bylines looks like, and
-   * for as long as the two were the same value the caller turned a cluster
-   * timeout into 'Byline not found' over real journalists with real articles.
-   * `ok: false` is what makes the failure legible, and nothing downstream can
-   * re-collapse them without this failing.
-   */
-  it('reports ok:false when the read fails, never a bare empty list', async () => {
-    mockGetDb.mockRejectedValue(new Error('mongo down'));
-    await expect(getBylineDirectory()).resolves.toEqual({ ok: false, bylines: [] });
-  });
-
-  it('reports ok:false when the aggregation itself times out', async () => {
-    // `maxTimeMS` surfaces as a driver error on `toArray()`, not on `getDb()` —
-    // which is the path this defect actually takes in production.
-    articles = collectionStub({
-      aggregate: [new Error('operation exceeded time limit')],
-    });
-    mockGetDb.mockResolvedValue(dbStub({ articles }));
-    await expect(getBylineDirectory()).resolves.toEqual({ ok: false, bylines: [] });
+  it('reports ok:false when the read fails, which is not "nobody"', async () => {
+    stub(new Error('operation exceeded time limit'));
+    await expect(getBylineIdentity('mary-moyo', ['Mary Moyo'])).resolves.toEqual({ ok: false });
   });
 });
 
