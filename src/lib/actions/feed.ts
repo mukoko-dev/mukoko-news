@@ -192,9 +192,9 @@ export async function getArticleAction(id: string) {
 }
 
 /**
- * Articles related to this one — Atlas Vector Search over the article's own
- * BGE-M3 embedding, falling back to same-category recency when the article has
- * no embedding yet.
+ * Articles related to this one: the newest that share its tags and category,
+ * falling back to the same publisher's latest for an article enrichment has not
+ * tagged yet.
  *
  * `getRelatedArticles` has existed in the Mongo layer since the reads were
  * written and nothing ever called it: there was no Server Action, so the
