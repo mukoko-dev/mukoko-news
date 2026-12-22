@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — article cards switch on by themselves (2026-12-21)
+
+- **No `ARTICLE_CARDS_READS` setting any more** (refs #330). Lists read `articleCards` once the data says the cards can be trusted: the backfill-complete marker exists in `news.pipelineState` (`article-cards-backfill`) and the card follower's heartbeat (`article-cards-resume.updatedAt`) is under 15 minutes old. If either is missing, or the check fails, lists read `articles` as before. The answer is cached per instance for a minute, so the check is one small `_id` read a minute. Search, vector search and the article page still read `articles`.
+
+### Changed — read path (2026-12-22, refs #345)
+
+- **Functions run in Cape Town (`cpt1`), next to the database.** They ran in `iad1` (Washington), so every MongoDB round trip crossed from the US to Cape Town. When the cluster moves to Frankfurt (nyuchi/data-infra#209), change `vercel.json` to `fra1` in the same window.
+- **One MongoDB client per instance, named `mukoko-news`.** The identity and entity reads built their own clients, tripling the connections each instance opened; they now read through `getDomainDb`. The `appName` makes this app's operations visible in Atlas.
+- **Related articles use the section/source index.** The fallback wrote visibility as `$ne`, which the planner cannot put before the date sort, so it fetched up to 823 whole articles to return six (1.8 s on the live cluster). As equality lists of the visible values it reads 9 index keys (34 ms).
+- **The article page no longer fetches the embedding** (about half of each stored article) and its reads carry `maxTimeMS`.
+
 ### Security
 
 - **Floors for the org `audit` gate.** `cross-spawn` 7 is overridden to `>=7.1.2 <8` (7.0.6 -> 7.1.2, through `eslint`; GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f). `ws` 8 is overridden to `>=8.23.0 <9` (8.21.0 -> 8.23.1, through `miniflare`; GHSA-37g9-w4hg-h9qr). The `vite`, `vite-plus` and `mongodb` floors this fix first carried already landed on `main` with the combined Dependabot update (#340).
