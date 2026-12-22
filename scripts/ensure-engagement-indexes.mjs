@@ -1,4 +1,4 @@
-// Ensures the indexes the like/save Route Handlers depend on.
+// Ensures the indexes the like/save Route Handlers and the article feeds depend on.
 //
 // ⚠️ NOT RUN BY ANY BUILD, HOOK OR CI JOB. Running it with --apply against the
 // live cluster needs the owner's sign-off: building an index on a large
@@ -11,6 +11,14 @@
 //     inserts a second row instead of being a no-op.
 //   - The publisher dashboard (news gateway) sums articleViewDaily.views by
 //     articleId, so the rollup needs articleId as an index prefix.
+//   - Category feeds and topic pages match an exact value, then read newest
+//     first (CATEGORY_FEED_INDEX and TAG_FEED_INDEX in
+//     src/lib/mongodb/articles.ts). `articles` already has the category index;
+//     the tag index is the one large build here (826k articles, about 10 tags
+//     each, 2026-12-22). Prefer Atlas's own index build over --apply from a
+//     laptop: a dropped connection aborts the build. `articleCards` gets both
+//     while it is small, because lists move to it by themselves once its
+//     backfill completes. Until an index exists, its read walks the date index.
 //   - The saved list pages by (sessionId, createdAt, _id), and the bounded
 //     claim of legacy cookie rows reads by sessionId. Both need sessionId as
 //     an index prefix, which {articleId, sessionId} is not.
@@ -63,6 +71,18 @@ const PLAN = [
     key: { articleId: 1 },
     options: { name: "articleId_1" },
   },
+  // Category feeds, and the category half of a topic page.
+  ...["articles", "articleCards"].map((collection) => ({
+    collection,
+    key: { "engagement.interest_categories": 1, status: 1, moderationStatus: 1, datePublished: -1 },
+    options: { name: "interestCategories_status_moderation_datePublished" },
+  })),
+  // The tag half of a topic page.
+  ...["articles", "articleCards"].map((collection) => ({
+    collection,
+    key: { "engagement.tags": 1, datePublished: -1, status: 1, moderationStatus: 1 },
+    options: { name: "tags_datePublished" },
+  })),
 ];
 
 const sameKey = (a, b) => JSON.stringify(a) === JSON.stringify(b);

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — topic pages saying "temporarily unavailable" (2026-12-22, refs #325)
+
+- **A topic page reads the articles on its topic, not the last 30 days of everything.** Tags and categories were matched with case-insensitive regexes, which cannot seek an index, so each page walked every recent article until the 15 s limit cut it off. They are now two exact matches, tags and AI category, each streaming newest first from its own index and stopping at the page limit. The tag read needs a new index on `articles`, `tags_datePublished` (`scripts/ensure-engagement-indexes.mjs`, owner sign-off); until it exists, tag reads walk the date index as before.
+- **Category feeds use the category index that was already there.** `interestCategories_status_moderation_datePublished` had no reads: the regex could not seek it, and the `$ne` visibility filter broke its date order. With exact slugs and the visible values named, a 100-article category page reads 100 keys and 100 documents in 3 ms on the live cluster.
+
 ### Fixed — author pages answering 500 (2026-12-22, refs #325)
 
 - **Opening an author page no longer counts the whole corpus.** To turn a URL back into a byline, the first author page of each hour grouped every article by `author.name`. At 824,297 articles that read did not finish in 60 s against a 15 s limit, and a failed read is never cached, so every page tried it again: about 1,950 author pages a day answered 500, half of all of them. The names now come from a distinct read of the byline index (15,275 keys, under 0.6 s, cached for an hour), and the counts are read for the one byline on the page. All three byline reads run on a secondary, since the page is cached for an hour anyway. A byline nobody has published under is still a 404, and a failed read is still a 5xx rather than a 404.
