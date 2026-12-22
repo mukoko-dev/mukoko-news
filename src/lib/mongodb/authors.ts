@@ -75,8 +75,9 @@ function windowStart(days = AUTHOR_WINDOW_DAYS): Date {
  *
  * Author pages are cached for an hour, so replication lag is nothing to them,
  * and the primary is where the whole platform's writes and the app's other
- * reads compete. On the first preview of this change the name list, 76 ms on a
- * secondary, ran out its 15 s on the primary while its index was not in memory.
+ * reads compete. On the first preview of this change the name list ran out its
+ * 15 s on the primary, where the same read took 76 to 545 ms on a secondary.
+ * Why the primary was that slow was not established; a cold index is likely.
  */
 const BYLINE_READ = {
   maxTimeMS: QUERY_MAX_TIME_MS,
