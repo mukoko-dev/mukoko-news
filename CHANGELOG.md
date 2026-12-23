@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — top stories missing from the front page (2026-12-23, refs #325)
+
+- **A country's top stories open that country's articles, not everyone's.** The rail ranks the newest 200 articles from the chosen countries, and found them by opening every article newest first and testing its publisher. For Zimbabwe, the default, that was 8,345 whole articles to keep 200, and four or five times an hour it passed the 15 s limit and the rail came back empty. The 200 are now picked from an index that lists each publisher's articles by date (`section_feedSource_status_moderation_datePublished`, already on `articles`): 230 keys and no articles for 50 publishers. Only the 200 are opened. The 0.8% of articles whose feed sets a section of its own are no longer candidates for this rail.
+
 ### Fixed — related stories missing from article pages (2026-12-22, refs #325)
 
 - **Related stories no longer run a vector search over every article.** `articles_vector_search` has grown to 837,589 vectors, about 3.4 GB, which an M20 cannot keep in memory beside the database, so a search read from disk: 23.5 s for one on the live cluster, against a 15 s limit. About 200 article views an hour waited 15 s and got no related stories. The rail now shows the newest articles sharing the story's tags and category, read from the two indexes topic pages use (`tags_datePublished`, `interestCategories_status_moderation_datePublished`), 12 articles per tag. A tag counts for more the rarer it is, so `news` cannot outrank a person's name. Each read stops at 3 s. This stands in until related stories move to Doris.
