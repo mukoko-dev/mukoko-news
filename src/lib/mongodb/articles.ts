@@ -574,6 +574,82 @@ async function findFeed<T>(
 }
 
 /**
+ * The index that lists each publisher's articles newest first:
+ * `{articleSection: 1, feedSourceId: 1, status: 1, moderationStatus: 1,
+ * datePublished: -1, _id: 1}`. The section leads it, so a read must name one.
+ */
+export const PUBLISHER_FEED_INDEX = 'section_feedSource_status_moderation_datePublished'
+
+/**
+ * The section the collectors write on an article (99.2% of 21,740 articles
+ * published 20 to 22 December 2026). The rest carry a section of the feed's own
+ * and are not candidates for a country's top stories; naming every section
+ * would multiply the streams below by ten for that 0.8%.
+ *
+ * If ingestion ever starts writing real sections, change this with it, or top
+ * stories stop getting new articles.
+ */
+const COLLECTOR_SECTION = 'general'
+
+/**
+ * Publishers per read. MongoDB merges at most 200 index streams before it gives
+ * up and sorts every matching article instead, and each publisher needs one per
+ * visible status and moderation pair (four).
+ */
+const PUBLISHERS_PER_READ = 50
+
+/**
+ * Past this many publishers the selection is most of what is published, so
+ * walking the date index wastes little and is one read instead of many.
+ */
+const PUBLISHER_READ_MAX = 250
+
+/**
+ * The newest `POPULAR_CANDIDATE_POOL` articles from these publishers.
+ *
+ * FEED_INDEX has no publisher in it, so a country's pool used to be found by
+ * opening every article newest first and testing its publisher. Zimbabwe, the
+ * default country, is about 4% of what is published: 8,345 whole articles
+ * (about 18 KB each) opened to keep 200, and past the 15 s limit whenever they
+ * were not already in memory. The smaller the country, the further it walked.
+ *
+ * Here the index alone picks the 200 (230 keys, no articles, for 50 Zimbabwean
+ * publishers, measured 2026-12-23), and only those are opened.
+ */
+async function newestFromPublishers(db: Db, sourceIds: readonly string[]): Promise<MongoArticle[]> {
+  // Always `articles`: `articleCards` does not have this index in usable order.
+  const col = db.collection<MongoArticle>('articles')
+  const batches: string[][] = []
+  for (let i = 0; i < sourceIds.length; i += PUBLISHERS_PER_READ) {
+    batches.push(sourceIds.slice(i, i + PUBLISHERS_PER_READ))
+  }
+  const newest = await Promise.all(
+    batches.map((batch) =>
+      col
+        .find(
+          { articleSection: COLLECTOR_SECTION, feedSourceId: { $in: batch }, ...VISIBLE_FILTER },
+          { projection: { _id: 1, datePublished: 1 } },
+        )
+        .hint(PUBLISHER_FEED_INDEX)
+        .sort({ datePublished: -1 })
+        .limit(POPULAR_CANDIDATE_POOL)
+        .maxTimeMS(QUERY_MAX_TIME_MS)
+        .toArray(),
+    ),
+  )
+  const ids = newest
+    .flat()
+    .sort((a, b) => (b.datePublished?.getTime() ?? 0) - (a.datePublished?.getTime() ?? 0))
+    .slice(0, POPULAR_CANDIDATE_POOL)
+    .map((d) => d._id)
+  if (!ids.length) return []
+  return col
+    .find({ _id: { $in: ids } }, { projection: LIST_PROJECTION })
+    .maxTimeMS(QUERY_MAX_TIME_MS)
+    .toArray()
+}
+
+/**
  * Ceiling on the pagination total, for the callers that explicitly ask for one.
  *
  * `countDocuments(filter)` with only `$ne` filters cannot use an index and cannot
@@ -673,6 +749,7 @@ export async function getArticles(params: {
   // equalities; every other feed walks FEED_INDEX.
   const feedIndex = categorySlugs.length ? CATEGORY_FEED_INDEX : FEED_INDEX
   if (categorySlugs.length) Object.assign(filter, VISIBLE_FILTER)
+  let countrySourceIds: string[] | null = null
   if (countries?.length) {
     const sources = await db.collection<MongoFeedSource>('feedSources')
       .find({ countryCode: { $in: countries } }, { projection: { _id: 1 } })
@@ -680,6 +757,7 @@ export async function getArticles(params: {
       .toArray()
     const sourceIds = sources.map(s => s._id)
     filter.feedSourceId = { $in: sourceIds }
+    countrySourceIds = sourceIds
   }
 
   const isPopular = sort !== 'latest'
@@ -708,12 +786,24 @@ export async function getArticles(params: {
   // `popular`: read a recent pool on the index, rank it here. See
   // POPULAR_CANDIDATE_POOL for why this is not a MongoDB sort.
   if (isPopular) {
-    const pool = await findFeed<MongoArticle>(
-      col,
-      filter,
-      (c) => c.sort({ datePublished: -1 }).limit(POPULAR_CANDIDATE_POOL).maxTimeMS(QUERY_MAX_TIME_MS),
-      feedIndex,
-    )
+    const walk = () =>
+      findFeed<MongoArticle>(
+        col,
+        filter,
+        (c) => c.sort({ datePublished: -1 }).limit(POPULAR_CANDIDATE_POOL).maxTimeMS(QUERY_MAX_TIME_MS),
+        feedIndex,
+      )
+    // A category already has an index of its own; a country alone reads by
+    // publisher. See `newestFromPublishers`.
+    const byPublisher =
+      countrySourceIds !== null && !categorySlugs.length && countrySourceIds.length <= PUBLISHER_READ_MAX
+    const pool = byPublisher
+      ? await newestFromPublishers(db, countrySourceIds ?? []).catch((err: unknown) => {
+          if (!isMissingHintError(err)) throw err
+          console.error(`[articles] feed index ${PUBLISHER_FEED_INDEX} is missing; walking ${FEED_INDEX}`, err)
+          return walk()
+        })
+      : await walk()
 
     pool.sort((a, b) => {
       const qa = typeof a.qualityScore === 'number' ? a.qualityScore : -1

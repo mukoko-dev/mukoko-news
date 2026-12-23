@@ -23,6 +23,7 @@ import {
   RELATED_PER_TAG,
   TAG_FEED_INDEX,
   CATEGORY_FEED_INDEX,
+  PUBLISHER_FEED_INDEX,
   getNewsByteArticles,
   searchArticles,
   getSavedArticles,
@@ -620,6 +621,120 @@ describe('getArticles (popular)', () => {
     });
 
     expect(articles.findCalls[0].filter).not.toHaveProperty('$or');
+  });
+});
+
+describe('getArticles (popular, one country)', () => {
+  /**
+   * If this regresses, top stories for a country open every article published
+   * anywhere until 200 belong to it: 8,345 whole articles for Zimbabwe on
+   * 2026-12-23, and past the 15 s limit when they are not in memory. The front
+   * page then shows no top stories and says a section could not load.
+   */
+  const publishers = (n: number) => Array.from({ length: n }, (_, i) => sourceDoc({ _id: `src-${i}` }));
+  const at = (day: number) => new Date(Date.UTC(2026, 8, day));
+
+  it('picks the pool from the publisher index alone, then opens only those articles', async () => {
+    const articles = collectionStub({
+      find: [
+        [{ _id: 'new', datePublished: at(4) }, { _id: 'old', datePublished: at(2) }],
+        [
+          articleDoc({ _id: 'old', qualityScore: 0.9, datePublished: at(2) }),
+          articleDoc({ _id: 'new', qualityScore: 0.4, datePublished: at(4) }),
+        ],
+      ],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(2), publishers(2)] }) });
+
+    const result = await getArticles({ sort: 'popular', countries: ['ZW'] });
+
+    const [pick, open] = articles.findCalls;
+    expect(pick.hint).toBe(PUBLISHER_FEED_INDEX);
+    // Only fields the index holds, so no article is opened to choose the pool.
+    expect(pick.options).toEqual({ projection: { _id: 1, datePublished: 1 } });
+    expect(pick.sort).toEqual({ datePublished: -1 });
+    expect(pick.limit).toBe(200);
+    expect(pick.maxTimeMS).toBe(15000);
+    expect(pick.filter).toEqual({
+      articleSection: 'general',
+      feedSourceId: { $in: ['src-0', 'src-1'] },
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
+    });
+    expect(open.filter).toEqual({ _id: { $in: ['new', 'old'] } });
+    expect(open.options).toEqual({ projection: LIST_PROJECTION });
+    expect(open.maxTimeMS).toBe(15000);
+    expect(articles.findCalls).toHaveLength(2);
+    expect(result.articles.map((a) => a.id)).toEqual(['old', 'new']);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it('never asks for more index streams than MongoDB will merge, and keeps the newest 200 overall', async () => {
+    // Four streams a publisher, 200 at most: 50 publishers a read.
+    const batch = (from: number) =>
+      Array.from({ length: 150 }, (_, i) => ({ _id: `${from}-${i}`, datePublished: new Date(from - i * 1000) }));
+    const articles = collectionStub({ find: [batch(2_000_000_000), batch(3_000_000_000), []] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(60), []] }) });
+
+    await getArticles({ sort: 'popular', countries: ['ZA'] });
+
+    const sizes = articles.findCalls.slice(0, 2).map((c) => (c.filter as { feedSourceId: { $in: string[] } }).feedSourceId.$in.length);
+    expect(sizes).toEqual([50, 10]);
+    const opened = (articles.findCalls[2].filter as { _id: { $in: string[] } })._id.$in;
+    expect(opened).toHaveLength(200);
+    expect(opened.slice(0, 150).every((id) => id.startsWith('3000000000-'))).toBe(true);
+  });
+
+  it('is empty, without reading any article, for a country with no publishers', async () => {
+    const articles = collectionStub();
+    useDb({ articles, feedSources: collectionStub({ find: [[], []] }) });
+
+    const result = await getArticles({ sort: 'popular', countries: ['XX'] });
+
+    expect(result.articles).toEqual([]);
+    expect(articles.findCalls).toHaveLength(0);
+  });
+
+  it('walks the date index when nearly every publisher is selected', async () => {
+    const articles = collectionStub({ find: [[articleDoc()]] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(251), publishers(1)] }) });
+
+    await getArticles({ sort: 'popular', countries: ['ZA', 'NG'] });
+
+    expect(articles.findCalls).toHaveLength(1);
+    expect(articles.findCalls[0].hint).toBe('status_1_datePublished_-1');
+  });
+
+  it('leaves a category with a country on the category index', async () => {
+    const articles = collectionStub({ find: [[articleDoc()]] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(1), publishers(1)] }) });
+
+    await getArticles({ sort: 'popular', countries: ['ZW'], category: 'business' });
+
+    expect(articles.findCalls[0].hint).toBe(CATEGORY_FEED_INDEX);
+  });
+
+  it('walks the date index, and says so, if the publisher index is dropped', async () => {
+    const articles = collectionStub({
+      find: [new Error('hint provided does not correspond to an existing index'), [articleDoc()]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(1), publishers(1)] }) });
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await getArticles({ sort: 'popular', countries: ['ZW'] });
+
+    expect(result.articles).toHaveLength(1);
+    expect(articles.findCalls[1].hint).toBe('status_1_datePublished_-1');
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('does not turn a timeout into a second, slower read', async () => {
+    const articles = collectionStub({ find: [new Error('operation exceeded time limit')] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(1)] }) });
+
+    await expect(getArticles({ sort: 'popular', countries: ['ZW'] })).rejects.toThrow('operation exceeded time limit');
+    expect(articles.findCalls).toHaveLength(1);
   });
 });
 
