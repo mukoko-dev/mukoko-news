@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: small faults on Profile and Settings (2026-12-24)
+
+- **The pencil beside a long name is no longer cut off, each app in the list shows its own colour, and a name can't be edited again while it is still saving.** Mzizi's identity parts and icons are now 4.61.0.
+
 ### Changed: the same small buttons on Interests and Activities (2026-12-24)
 
 - **"Sign in", "Add an interest" and "Try again" are the size and shape of the choices beside them**, as in every Mukoko app. The styles of Profile and Settings are now Mzizi 4.59.0.
