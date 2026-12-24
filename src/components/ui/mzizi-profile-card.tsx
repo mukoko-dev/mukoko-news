@@ -145,7 +145,10 @@ export function useSaveProgress() {
     progress,
     saving: progress?.kind === "saving",
     run,
-    clear: () => setProgress(undefined),
+    // Does nothing while a change is on its way: its "Saving" must stay until it is done.
+    clear: () => {
+      if (!pending.current) setProgress(undefined);
+    },
   };
 }
 
@@ -380,6 +383,7 @@ function Card({
                 type="button"
                 data-slot="profile-card-pencil"
                 aria-label="Change your name"
+                disabled={saving}
                 onClick={() => {
                   clear();
                   setDraft(name);
