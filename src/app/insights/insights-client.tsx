@@ -18,7 +18,7 @@ import {
   BadgeCheck,
   TrendingUp,
   Lock,
-} from 'lucide-react'
+} from '@/lib/icons'
 import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { getCategoryEmoji } from '@/lib/constants'
 import { topicSlug } from '@/lib/utils'

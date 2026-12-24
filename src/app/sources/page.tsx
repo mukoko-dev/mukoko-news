@@ -10,10 +10,10 @@ import {
   Clock,
   Search,
   BadgeCheck,
-  RadioTower,
+  Rss,
   Lock,
   Plus,
-} from "lucide-react";
+} from "@/lib/icons";
 import { SourceIcon } from "@/components/ui/source-icon";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -549,7 +549,7 @@ function SourceRow({ source, showRecord }: { source: Source; showRecord: boolean
               className="flex items-center gap-1"
               title="When Mukoko last successfully read this feed"
             >
-              <RadioTower className="w-3 h-3" />
+              <Rss className="w-3 h-3" />
               feed read {formatTimeAgo(source.last_successful_fetch_at)}
             </span>
           )}

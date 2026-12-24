@@ -1,4 +1,4 @@
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle } from '@/lib/icons'
 import { getAdminArticles, type AdminArticle } from '@/lib/mongodb/admin'
 import { ArticlesModerator } from '@/components/admin/articles-moderator'
 

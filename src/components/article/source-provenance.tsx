@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { FileStack, Lock, RadioTower, CalendarClock, MapPin } from 'lucide-react'
+import { FileStack, Lock, Rss, CalendarClock, MapPin } from '@/lib/icons'
 import { useAuth } from '@workos-inc/authkit-nextjs/components'
 
 import { canAccess, planFor } from '@/lib/access'
@@ -78,7 +78,7 @@ export function SourceProvenancePanel({ article }: { article: Article }) {
         id="source-provenance-heading"
         className="inline-flex items-center gap-2 text-sm font-semibold text-foreground"
       >
-        <RadioTower className="h-4 w-4" aria-hidden="true" />
+        <Rss className="h-4 w-4" aria-hidden="true" />
         Where this came from
       </h2>
 
@@ -183,7 +183,7 @@ function buildRows(signals: SourceSignals, country?: string): Row[] {
     rows.push({
       label: 'Feed last read',
       value: formatTimeAgo(lastRead.toISOString()),
-      icon: RadioTower,
+      icon: Rss,
     })
   }
 

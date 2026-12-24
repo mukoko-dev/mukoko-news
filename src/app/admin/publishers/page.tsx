@@ -1,4 +1,4 @@
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle } from '@/lib/icons'
 import { getPublisherClaims, type AdminPublisherClaim } from '@/lib/mongodb/admin'
 import { PublisherClaimsReview } from '@/components/admin/publisher-claims-review'
 

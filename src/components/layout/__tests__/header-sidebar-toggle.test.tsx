@@ -61,8 +61,7 @@ describe('Header — the sidebar toggle', () => {
     // a column that stays, and readers already know the panel icon from every
     // editor and mail client they use.
     renderHeader()
-    const icon = toggle().querySelector('svg')
-    expect(icon?.getAttribute('class')).toContain('lucide-panel-left')
+    expect(toggle().querySelector('svg')?.getAttribute('data-icon')).toBe('panel-left')
   })
 
   it('says what the next tap does, and swaps the glyph when open', () => {
@@ -74,7 +73,7 @@ describe('Header — the sidebar toggle', () => {
 
     expect(toggle()).toHaveAccessibleName('Hide sidebar')
     expect(toggle().getAttribute('aria-expanded')).toBe('true')
-    expect(toggle().querySelector('svg')?.getAttribute('class')).toContain('lucide-panel-left-close')
+    expect(toggle().querySelector('svg')?.getAttribute('data-icon')).toBe('sidebar-close')
   })
 
   it('points at the panel it controls', () => {

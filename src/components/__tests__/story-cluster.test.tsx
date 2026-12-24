@@ -10,8 +10,8 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-// Mock lucide-react icons
-vi.mock('lucide-react', () => ({
+// Mock the icons
+vi.mock('@/lib/icons', () => ({
   Clock: ({ className }: { className?: string }) => <span data-testid="clock-icon" className={className} />,
   Layers: ({ className }: { className?: string }) => <span data-testid="layers-icon" className={className} />,
   ChevronRight: ({ className }: { className?: string }) => <span data-testid="chevron-icon" className={className} />,

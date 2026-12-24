@@ -3,15 +3,15 @@
 import { useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { X } from "lucide-react";
+import { X } from "@/lib/icons";
 
 import { AppIcon } from "@/components/ui/app-icon";
 import { useSidebar } from "@/contexts/sidebar-context";
 import { SUPPORT_URL } from "@/lib/constants";
-import { DESTINATIONS, NAV_GROUPS, hidesAppChrome } from "@/lib/navigation";
+import { NAV_GROUPS, hidesAppChrome, sidebarItems } from "@/lib/navigation";
 
 /**
- * The app's full navigation, as a sidebar.
+ * The places the header and the bottom bar don't hold, as a sidebar.
  *
  * ## Docked, not a dropdown
  *
@@ -141,7 +141,7 @@ export function NavSidebar() {
         // shortcut.
         role={isDocked ? "navigation" : "dialog"}
         aria-modal={isDocked ? undefined : "true"}
-        aria-label="All pages"
+        aria-label="More pages"
         inert={inert}
         onKeyDown={onKeyDown}
         className={`fixed inset-y-0 left-0 z-[60] flex w-[var(--sidebar-overlay-width)] flex-col border-r border-border bg-popover shadow-2xl transition-transform duration-200 ease-out lg:z-30 lg:w-[var(--sidebar-width)] lg:shadow-none ${
@@ -178,11 +178,11 @@ export function NavSidebar() {
         </div>
 
         <nav
-          aria-label={isDocked ? undefined : "All pages"}
+          aria-label={isDocked ? undefined : "More pages"}
           className="flex-1 overflow-y-auto overscroll-contain px-2 py-3"
         >
           {NAV_GROUPS.map((group) => {
-            const items = DESTINATIONS.filter((d) => d.group === group.id);
+            const items = sidebarItems(group.id);
             if (items.length === 0) return null;
 
             return (
@@ -191,6 +191,21 @@ export function NavSidebar() {
                   {group.label}
                 </h2>
                 <ul>
+                  {group.id === "about" && (
+                    <li>
+                      <a
+                        href={SUPPORT_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex min-h-[var(--touch-a11y)] items-center gap-3.5 rounded-xl px-3 text-foreground transition-colors hover:bg-elevated/60"
+                      >
+                        {/* No icon: it leaves the app, and an icon here would
+                            make it read as one more in-app destination. */}
+                        <span className="w-5 shrink-0" aria-hidden="true" />
+                        <span className="truncate text-base">Support</span>
+                      </a>
+                    </li>
+                  )}
                   {items.map((d) => {
                     const Icon = d.icon;
                     const isActive = pathname === d.href;
@@ -217,21 +232,6 @@ export function NavSidebar() {
                       </li>
                     );
                   })}
-                  {group.id === "about" && (
-                    <li>
-                      <a
-                        href={SUPPORT_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex min-h-[var(--touch-a11y)] items-center gap-3.5 rounded-xl px-3 text-foreground transition-colors hover:bg-elevated/60"
-                      >
-                        {/* No icon: it leaves the app, and an icon here would
-                            make it read as one more in-app destination. */}
-                        <span className="w-5 shrink-0" aria-hidden="true" />
-                        <span className="truncate text-base">Support</span>
-                      </a>
-                    </li>
-                  )}
                 </ul>
               </div>
             );

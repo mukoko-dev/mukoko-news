@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Check, ExternalLink, Loader2, X } from 'lucide-react'
+import { Check, ExternalLink, Loader2, X } from '@/lib/icons'
 import {
   approveSourceSuggestion,
   rejectSourceSuggestion,

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Mail, MessageCircle, ChevronRight, BookOpen } from "lucide-react";
+import { Mail, MessageCircle, ChevronRight, BookOpen } from "@/lib/icons";
 import { SUPPORT_EMAIL, SUPPORT_URL } from "@/lib/constants";
 
 const faqs = [

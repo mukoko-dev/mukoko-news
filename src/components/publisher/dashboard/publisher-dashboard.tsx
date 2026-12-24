@@ -16,7 +16,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
-} from 'lucide-react'
+} from '@/lib/icons'
 import type {
   PublisherContext,
   DashboardOrganization,

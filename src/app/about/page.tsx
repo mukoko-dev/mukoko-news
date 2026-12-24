@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Globe, Zap, Users, ChevronRight } from "lucide-react";
+import { Globe, Zap, Users, ChevronRight } from "@/lib/icons";
 import { PreferredSourceCard } from "@/components/preferred-source-button";
 import { useCoverage } from "@/contexts/coverage-context";
 

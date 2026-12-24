@@ -18,8 +18,10 @@ function Switch({
       data-portal="https://mzizi.dev/components/switch"
       data-size={size}
       className={cn(
+        // min-h-0!: an app that gives every button a minimum touch height must not stretch the track;
+        // the after: box carries the larger touch area.
         // spacing-floor: exception a switch holds no text, and any padding squeezes its thumb.
-        "peer group/switch relative inline-flex shrink-0 items-center p-0 rounded-full border border-transparent transition-all outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-[3px] aria-invalid:ring-destructive/20 data-disabled:cursor-not-allowed data-disabled:opacity-50 data-[size=default]:h-[19px] data-[size=default]:w-[33px] data-[size=sm]:h-[14px] data-[size=sm]:w-[24px] dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:bg-primary data-unchecked:bg-muted-foreground/75 dark:data-unchecked:bg-input/80",
+        "peer group/switch relative inline-flex min-h-0! shrink-0 items-center p-0 rounded-full border border-transparent transition-all outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-[3px] aria-invalid:ring-destructive/20 data-disabled:cursor-not-allowed data-disabled:opacity-50 data-[size=default]:h-[19px] data-[size=default]:w-[33px] data-[size=sm]:h-[14px] data-[size=sm]:w-[24px] dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:bg-primary data-unchecked:bg-muted-foreground/75 dark:data-unchecked:bg-input/80",
         className,
       )}
       {...props}

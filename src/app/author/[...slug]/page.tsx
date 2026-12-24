@@ -2,7 +2,7 @@ import { cache } from 'react'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowLeft, Building2, Newspaper } from 'lucide-react'
+import { ArrowLeft, Building2, Newspaper } from '@/lib/icons'
 
 import {
   getAuthorPageAction,

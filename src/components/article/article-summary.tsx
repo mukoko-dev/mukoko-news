@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect } from 'react'
-import { Sparkles, Lock } from 'lucide-react'
+import { Sparkles, Lock } from '@/lib/icons'
 import { useAuth } from '@workos-inc/authkit-nextjs/components'
 
 import { canAccess, planFor } from '@/lib/access'

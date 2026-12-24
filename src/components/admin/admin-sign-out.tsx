@@ -1,7 +1,7 @@
 'use client'
 
 import { useTransition } from 'react'
-import { LogOut, Loader2 } from 'lucide-react'
+import { LogOut, Loader2 } from '@/lib/icons'
 import { signOutAction } from '@/lib/auth/actions'
 
 /** Sign-out button — clears the AuthKit session cookie server-side. */

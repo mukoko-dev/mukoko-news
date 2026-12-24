@@ -1,4 +1,4 @@
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle } from '@/lib/icons'
 import { getAdminSources, type AdminSource } from '@/lib/mongodb/admin'
 import { SourcesManager } from '@/components/admin/sources-manager'
 import { SourceSuggestionsReview } from '@/components/admin/source-suggestions-review'

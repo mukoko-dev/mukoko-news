@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ArrowLeft, Activity, Database, Workflow } from 'lucide-react'
+import { ArrowLeft, Activity, Database, Workflow } from '@/lib/icons'
 import { pingDatabase } from '@/lib/mongodb/admin'
 import { EnrichmentControls } from '@/components/admin/enrichment-controls'
 

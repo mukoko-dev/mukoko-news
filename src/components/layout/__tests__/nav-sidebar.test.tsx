@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NavSidebar } from '../nav-sidebar'
-import { DESTINATIONS } from '@/lib/navigation'
+import { BOTTOM_NAV_HREFS, DESTINATIONS } from '@/lib/navigation'
 
 const usePathname = vi.fn(() => '/')
 vi.mock('next/navigation', () => ({ usePathname: () => usePathname() }))
@@ -39,21 +39,24 @@ describe('NavSidebar', () => {
     toggle.mockClear()
   })
 
-  it('links to every registered destination', () => {
-    // The whole reason this exists: one surface that reaches every page. The
-    // footer's five-link version is what it replaced, so a sidebar that
-    // quietly renders a subset would put the app straight back where it
-    // started.
+  it('links to every place the header and bottom bar do not hold', () => {
+    // Together the three surfaces reach every page. A sidebar that quietly
+    // drops one would leave it with no way in.
     renderSidebar({ open: true, isDocked: true })
-    const hrefs = new Set(
-      screen
-        .getAllByRole('link')
-        .map((a) => a.getAttribute('href'))
-        .filter(Boolean)
-    )
+    const hrefs = new Set(screen.getAllByRole('link').map((a) => a.getAttribute('href')))
+    const elsewhere = new Set<string>([...BOTTOM_NAV_HREFS, '/search', '/settings'])
     for (const d of DESTINATIONS) {
-      expect(hrefs.has(d.href), `sidebar has no link to ${d.href}`).toBe(true)
+      // '/' is always here: the wordmark links home.
+      const expected = d.href === '/' || !elsewhere.has(d.href)
+      expect(hrefs.has(d.href), d.href).toBe(expected)
     }
+  })
+
+  it('opens with Topics and Sources and ends with Help and Privacy', () => {
+    renderSidebar({ open: true, isDocked: true })
+    const names = screen.getAllByRole('link').map((a) => a.textContent)
+    expect(names.slice(1, 3)).toEqual(['Topics', 'Sources'])
+    expect(names.slice(-2)).toEqual(['Help', 'Privacy'])
   })
 
   it('renders nothing inside the embed iframe', () => {
@@ -121,7 +124,7 @@ describe('NavSidebar', () => {
       // Otherwise the overlay stays over the page the reader just asked for,
       // which reads as the tap not having worked.
       renderSidebar({ open: true, isDocked: false })
-      fireEvent.click(screen.getAllByRole('link').find((a) => a.getAttribute('href') === '/saved')!)
+      fireEvent.click(screen.getAllByRole('link').find((a) => a.getAttribute('href') === '/insights')!)
       expect(close).toHaveBeenCalled()
     })
 
@@ -154,7 +157,7 @@ describe('NavSidebar', () => {
     it('does NOT close when a destination is chosen', () => {
       // This is the difference between a sidebar and a dropdown.
       renderSidebar({ open: true, isDocked: true })
-      fireEvent.click(screen.getAllByRole('link').find((a) => a.getAttribute('href') === '/saved')!)
+      fireEvent.click(screen.getAllByRole('link').find((a) => a.getAttribute('href') === '/insights')!)
       expect(close).not.toHaveBeenCalled()
     })
 

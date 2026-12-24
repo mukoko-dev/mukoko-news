@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useId } from "react";
-import { X, Link, Check, MessageCircle, Share2 } from "lucide-react";
+import { X, Link, Check, MessageCircle, Share2 } from "@/lib/icons";
 import { XIcon, FacebookIcon, LinkedInIcon } from "@/components/brand-icons";
 import type { Article } from "@/lib/api";
 

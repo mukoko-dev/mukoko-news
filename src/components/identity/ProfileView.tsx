@@ -5,7 +5,7 @@
  * It opens without an account too, because everything but the name works there.
  */
 
-import { LayoutGrid, ShieldCheck, User } from "@/lib/icons";
+import { LayoutGrid, ShieldCheck } from "@/lib/icons";
 import {
   ActivityPicker,
   AppList,
@@ -81,7 +81,6 @@ export function ProfileView({
         <NewsTab signedIn={signedIn} />
       ) : (
         <YouTab
-          signedIn={signedIn}
           organizations={organizations}
           adminTier={adminTier}
           onOpenApps={() => openSection("apps")}
@@ -92,12 +91,10 @@ export function ProfileView({
 }
 
 function YouTab({
-  signedIn,
   organizations,
   adminTier,
   onOpenApps,
 }: {
-  signedIn: boolean;
   organizations: EntityAccess[];
   adminTier: string | null;
   onOpenApps: () => void;
@@ -105,14 +102,6 @@ function YouTab({
   return (
     <>
       <SettingsSection title="Your account" quiet rows>
-        {!signedIn && (
-          <SettingsLinkRow
-            icon={<User />}
-            label="Sign in"
-            value="Keep one name in every Mukoko app"
-            href={signInHref(profileHref())}
-          />
-        )}
         {/* Only a link: /admin checks who is asking on every request. */}
         {adminTier && (
           <SettingsLinkRow

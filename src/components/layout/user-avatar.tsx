@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { User } from 'lucide-react';
+import { User } from '@/lib/icons';
 import { useAuth } from '@workos-inc/authkit-nextjs/components';
 import { getMyProfileAction } from '@/lib/actions/profile';
 import type { MyProfile } from '@/lib/mongodb/identity';

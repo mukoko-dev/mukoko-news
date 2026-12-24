@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Check, X, ExternalLink, Loader2, BadgeCheck, FileText } from 'lucide-react'
+import { Check, X, ExternalLink, Loader2, BadgeCheck, FileText } from '@/lib/icons'
 import type { AdminPublisherClaim } from '@/lib/mongodb/admin'
 import { approvePublisherClaim, rejectPublisherClaim } from '@/lib/admin/gateway'
 

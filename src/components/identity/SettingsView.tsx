@@ -107,22 +107,16 @@ function GeneralTab({ signedIn }: { signedIn: boolean }) {
           href="/about"
         />
       </SettingsSection>
-      <SettingsSection title="Account" quiet rows>
-        {signedIn ? (
+      {signedIn && (
+        <SettingsSection title="Account" quiet rows>
           <SettingsLinkRow
             icon={<LogOut />}
             label="Sign out"
             tone="danger"
             onClick={() => void signOut({ returnTo: "/" })}
           />
-        ) : (
-          <SettingsLinkRow
-            icon={<User />}
-            label="Sign in"
-            href={signInHref(settingsHref())}
-          />
-        )}
-      </SettingsSection>
+        </SettingsSection>
+      )}
     </>
   );
 }

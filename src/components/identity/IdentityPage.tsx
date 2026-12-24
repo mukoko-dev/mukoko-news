@@ -15,7 +15,13 @@ import {
   type ProfileTab,
 } from "@/components/ui/mzizi-profile-tabs";
 import { updateProfileAction } from "@/lib/actions/profile";
-import { profileHref, settingsHref } from "@/lib/identity-links";
+import {
+  profileHref,
+  settingsHref,
+  signInHref,
+  type ProfileTabId,
+  type SettingsTabId,
+} from "@/lib/identity-links";
 import type { IdentityPerson } from "@/lib/identity-page";
 import { isValidImageUrl } from "@/lib/utils";
 
@@ -86,13 +92,23 @@ export function IdentityPage({
     <div onClick={onClick} className="flex min-w-0 flex-col gap-2">
       <MziziProfileCard
         view={view}
-        name={person ? (savedName ?? person.name) : "Guest"}
+        name={person ? (savedName ?? person.name) : undefined}
         photo={
           person && isValidImageUrl(person.pictureUrl)
             ? (person.pictureUrl ?? undefined)
             : undefined
         }
-        detail={person ? undefined : "You are not signed in"}
+        signIn={
+          person
+            ? undefined
+            : {
+                href: signInHref(
+                  view === "profile"
+                    ? profileHref(activeTab as ProfileTabId)
+                    : settingsHref(activeTab as SettingsTabId),
+                ),
+              }
+        }
         email={person?.email ?? undefined}
         switchHref={view === "profile" ? settingsHref() : profileHref()}
         onNameSave={person ? saveName : undefined}

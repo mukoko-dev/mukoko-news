@@ -9,7 +9,7 @@ import {
   Bookmark,
   AlertCircle,
   RefreshCw,
-} from "lucide-react";
+} from "@/lib/icons";
 import { type Article } from "@/lib/api";
 import { getNewsBytesAction } from "@/lib/actions/feed";
 import { isValidImageUrl, safeCssUrl } from "@/lib/utils";

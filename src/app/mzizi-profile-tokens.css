@@ -1,6 +1,6 @@
 /* The Mzizi pattern tokens that mzizi-profile.css reads and globals.css
  * does not carry yet. Values from mzizi-registry styles/pattern/tokens.css
- * (4.57.0): do not edit them here, re-vendor. The `-light` minerals are the
+ * (4.58.0): do not edit them here, re-vendor. The `-light` minerals are the
  * hexagon band, which is the same in light and dark. The serif is this app's
  * own loaded copy of Noto Serif. */
 :root {

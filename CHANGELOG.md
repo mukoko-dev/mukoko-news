@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: a shorter sidebar, and Mzizi's icons everywhere (2026-12-24)
+
+- **The sidebar holds what the header and bottom bar don't:** Topics, Sources, Insights, the publishers' pages, then Help and Privacy. Feed, Discover, NewsBytes, Saved, Search, Profile and Settings stay one press away where they were, and are no longer listed twice.
+- **"Categories" is called "Topics"** in the sidebar and on its page. Its address is unchanged.
+- **Every icon comes from Mzizi**, as in the other Mukoko apps, instead of `lucide-react`.
+- **Signed out, Profile says so and offers one Sign in button** on the card, which returns to the same tab. Mzizi's identity parts are now 4.58.0.
+
 ### Added: Profile and Settings pages, the same as in every Mukoko app (2026-12-24)
 
 - **Profile has four tabs: You, Interests, Activities and My news.** Interests and activities are picked on the page, in the same list as Mukoko Weather and Mukoko Events, instead of a pop-up box. My news holds saved stories, countries and, for publishers, their dashboard.
