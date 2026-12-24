@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   getSectionedFeedAction,
   getArticlesAction,
+  getSourcesAction,
   getArticleAction,
   getNewsBytesAction,
   searchArticlesAction,
@@ -18,6 +19,7 @@ import {
   SearchBusyError,
   getSavedArticles,
 } from '../mongodb/articles';
+import { getSources, getSourceArticleCounts } from '../mongodb/sources';
 import { getTrendingCategories } from '../mongodb/categories';
 import { getTrendingAuthors } from '../mongodb/sources';
 import type { Article } from '../api';
@@ -53,6 +55,7 @@ vi.mock('../mongodb/categories', () => ({
 
 vi.mock('../mongodb/sources', () => ({
   getSources: vi.fn().mockResolvedValue([]),
+  getSourceArticleCounts: vi.fn().mockResolvedValue({}),
   getStats: vi
     .fn()
     .mockResolvedValue({
@@ -419,5 +422,27 @@ describe('feed pagination passes the cursor through', () => {
     // caller sent, not necessarily what the type says.
     await getArticlesAction({ cursor: { evil: true } as unknown as string });
     expect(getArticles).toHaveBeenCalledWith(expect.objectContaining({ cursor: undefined }));
+  });
+});
+
+describe('getSourcesAction', () => {
+  const rows = [
+    { id: 'a', name: 'Alpha' },
+    { id: 'b', name: 'Beta' },
+  ] as Awaited<ReturnType<typeof getSources>>;
+
+  it('puts the counted articles on each source, most first', async () => {
+    vi.mocked(getSources).mockResolvedValueOnce(rows);
+    vi.mocked(getSourceArticleCounts).mockResolvedValueOnce({ b: 7 });
+    const sources = await getSourcesAction();
+    expect(sources.map((s) => [s.id, s.article_count])).toEqual([['b', 7], ['a', 0]]);
+  });
+
+  it('still lists the sources when they cannot be counted, with no count at all', async () => {
+    vi.mocked(getSources).mockResolvedValueOnce(rows);
+    vi.mocked(getSourceArticleCounts).mockRejectedValueOnce(new Error('timed out'));
+    const sources = await getSourcesAction();
+    expect(sources.map((s) => s.id)).toEqual(['a', 'b']);
+    expect(sources[0].article_count).toBeUndefined();
   });
 });
