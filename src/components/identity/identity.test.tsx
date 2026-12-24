@@ -142,7 +142,10 @@ describe("Profile", () => {
       ],
     });
     expect(screen.getByText("Harare Weekly")).toBeInTheDocument();
-    expect(link(/Admin console/)).toHaveAttribute("href", "/admin");
+    expect(link(/Admin console/)).toHaveAttribute(
+      "href",
+      "https://admin.mukoko.com/news",
+    );
   });
 
   it("saves one full name and shows it", async () => {

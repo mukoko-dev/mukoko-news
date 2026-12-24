@@ -17,6 +17,7 @@ import {
   SettingsLinkRow,
   SettingsSection,
 } from "@/components/ui/settings-layout";
+import { NEWS_ADMIN_URL } from "@/lib/admin-console";
 import type { EntityAccess } from "@/lib/auth/entity-access";
 import {
   PROFILE_TABS,
@@ -102,13 +103,13 @@ function YouTab({
   return (
     <>
       <SettingsSection title="Your account" quiet rows>
-        {/* Only a link: /admin checks who is asking on every request. */}
+        {/* Only a link: the console checks who is asking on every request. */}
         {adminTier && (
           <SettingsLinkRow
             icon={<ShieldCheck />}
             label="Admin console"
             value={`Signed in with ${adminTier} access`}
-            href="/admin"
+            href={NEWS_ADMIN_URL}
           />
         )}
         <SettingsLinkRow

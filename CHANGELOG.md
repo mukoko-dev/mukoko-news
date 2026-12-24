@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: news admin is in the Mukoko admin console (2026-12-24)
+
+- **Staff now run Mukoko News at `admin.mukoko.com/news`**: sources and reader suggestions, moderation, publisher claims and the figures. The admin pages here are gone, and their old addresses lead to the console.
+- **Nothing changes for readers.** Suggesting a source stays on this site.
+
 ### Fixed: text sizes and the picture's colour on Profile and Settings (2026-12-24)
 
 - **Profile and Settings have their own text sizes, spacing and picture colour back.** The last update of Mzizi's stylesheet dropped the line that loaded this app's values for them. The two pages now load them, and a test holds that.

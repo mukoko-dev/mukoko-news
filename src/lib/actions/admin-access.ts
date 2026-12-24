@@ -15,12 +15,9 @@ import { resolveTier, canAccessAdmin, TIER_LABELS, type Tier } from '@/lib/auth/
  *
  * THIS IS NOT A GATE
  * ------------------
- * It decides whether to render a *link*. `/admin` is gated by
- * `src/app/admin/layout.tsx`, which performs its own `withAuth()` +
- * `resolveTier()` on every request — so a caller who forges a `true` here
- * gains a link to a page that still refuses them. The two must stay
- * independent: if this ever became the gate, an XSS or a patched client would
- * be an admin escalation.
+ * It decides whether to render a *link* to the Mukoko admin console, a separate
+ * app that checks who is asking on every request. A caller who forges a `true`
+ * here gains a link to a page that still refuses them.
  *
  * Fail-soft to `none`, matching the entity-membership reader: an unproven tier
  * hides the link rather than showing one that would 403.

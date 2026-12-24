@@ -41,10 +41,8 @@ import {
  * second, shorter copy of this same list, which is the drift this file exists
  * to end.
  *
- * `/admin` is deliberately absent: it is RBAC-gated, and listing it for
- * everyone advertises a door almost nobody can open. `/sign-in`, `/offline`
- * and `/embed*` are absent for the same reason a sitemap omits them — they are
- * mechanisms, not destinations.
+ * `/sign-in`, `/offline` and `/embed*` are deliberately absent, for the same
+ * reason a sitemap omits them — they are mechanisms, not destinations.
  */
 export interface Destination {
   href: string

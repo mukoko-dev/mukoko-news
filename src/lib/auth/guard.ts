@@ -3,10 +3,10 @@ import { withAuth } from '@workos-inc/authkit-nextjs'
 import { canAccess, planFor, type Feature } from '@/lib/access'
 
 /**
- * Access guards for the non-admin private surfaces.
+ * Access guards for the private surfaces.
  *
- * `/admin` has its own RBAC gate (`src/app/admin/layout.tsx` + `roles.ts`).
- * This module is the weaker bar used by surfaces that are not staff-only but
+ * Staff work happens in the Mukoko admin console, which has its own gate.
+ * This module is the bar used by surfaces that are not staff-only but
  * must not be anonymous — currently the `/analytics` query console.
  *
  * Why the console is gated at all, when `/insights` beside it is public:

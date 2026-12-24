@@ -6,7 +6,7 @@ This file layers on the org-wide guide, [`nyuchi/.github` AGENTS.md](https://git
 
 ## What this repo is
 
-The **Next.js 15 frontend only** for Mukoko News, deployed to Vercel. It reads MongoDB Atlas directly via Server Actions and renders the public news experience plus an RBAC-gated admin app. The Cloudflare Workers API/MCP (`mukoko-news-gateway`) and the data pipeline (`mukoko-news-pipeline`) are separate repos.
+The **Next.js 15 frontend only** for Mukoko News, deployed to Vercel. It reads MongoDB Atlas directly via Server Actions and renders the public news experience. Staff admin is not here: it is in the Mukoko admin console (`mukoko-dev/mukoko-events-admin`, `admin.mukoko.com/news`), so add no admin pages to this repo. The Cloudflare Workers API/MCP (`mukoko-news-gateway`) and the data pipeline (`mukoko-news-pipeline`) are separate repos.
 
 ## 🛑 Rule 1 — Data-flow boundaries (single source of truth)
 
@@ -15,7 +15,7 @@ The platform runs one MongoDB Atlas cluster with many **domain-separated databas
 - **Reads** go through Server Actions (`src/lib/actions/feed.ts` → `src/lib/mongodb/*.ts`) to the **`news`** database. Never read through the gateway Worker.
 - **Reads are migrating to the Nyuchi API** (`api.nyuchi.com/v1`, nyuchi/api-gateway — not the news gateway Worker) through `viaGateway()` in `src/lib/nyuchi-api/client.ts`, behind `NEWS_DATA_SOURCE`. The direct read runs only when the API is not enabled; a failed API call returns a degraded result or rethrows (so the cache keeps its last good answer) and never falls back to MongoDB. Do not add a new direct MongoDB read; add the endpoint to the API (see that repo's `docs/architecture/data-access.md`).
 - **Engagement writes** (like/view/save) go through Route Handlers under `src/app/api/articles/[id]/*` — rate-limited.
-- **Admin mutations** are the **only** frontend→gateway calls (`src/lib/admin/gateway.ts`), forwarding the WorkOS token so the Worker re-verifies RBAC.
+- **Reader source suggestions and the publisher pages** are the **only** frontend→gateway calls, forwarding the WorkOS token so the Worker verifies it again.
 - **Never silo another domain's records** into an article or a new collection. Category/tag data the feed reads lives under the article's `engagement.{interest_categories,tags}` (a denormalised cache the pipeline writes); the frontend **reads** it — it does not invent new article sub-objects for places, entities, or other domains.
 
 ## Rule 2 — pnpm only, one lockfile
@@ -45,7 +45,7 @@ Pages read via Server Actions, so in tests **mock `@/lib/actions/feed`** (NOT `@
 
 ## Running a task — checklist
 
-1. Confirm the read path (Server Action → `news` DB) or write path (Route Handler / admin gateway) — Rule 1.
+1. Confirm the read path (Server Action → `news` DB) or write path (Route Handler / gateway) — Rule 1.
 2. Make the change on a feature branch; follow the component + security patterns (Rule 5).
 3. If deps changed, change them with pnpm and commit `pnpm-lock.yaml` (Rule 2).
 4. Run `pnpm test && pnpm typecheck && pnpm lint && pnpm build` (the pre-commit + CI gate).

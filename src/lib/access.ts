@@ -10,7 +10,7 @@
  * ## What this is NOT
  *
  * It is not staff RBAC. `src/lib/auth/roles.ts` answers "is this person platform
- * staff", reads the WorkOS org claims and gates `/admin`. This answers "what has
+ * staff", reads the WorkOS org claims. This answers "what has
  * this reader signed up or paid for". An admin is not a subscriber and a
  * subscriber is not an admin; `access.test.ts` asserts structurally that neither
  * module imports the other, so an edit that wires them together fails CI rather

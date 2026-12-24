@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { NextConfig } from 'next';
+import { adminRedirects } from './src/lib/admin-console';
 import { buildSecurityHeaders } from './src/lib/security-headers';
 
 /**
@@ -72,6 +73,10 @@ const nextConfig: NextConfig = {
         pathname: '/i/**',
       },
     ],
+  },
+
+  async redirects() {
+    return adminRedirects();
   },
 
   // Security response headers — see src/lib/security-headers.ts for the full

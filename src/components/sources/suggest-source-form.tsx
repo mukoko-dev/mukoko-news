@@ -12,7 +12,7 @@ const INPUT =
 const BUTTON =
   'inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 font-medium text-on-primary transition-opacity hover:opacity-90 disabled:opacity-60'
 
-/** A signed-in reader suggests a news source; staff review it in /admin/sources. */
+/** A signed-in reader suggests a news source; staff review it in the Mukoko admin console. */
 export function SuggestSourceForm() {
   const { user, loading } = useAuth()
   const [pending, startTransition] = useTransition()
