@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a name changed in another Mukoko app shows here too (2026-12-24, refs mukoko-events#282)
+
+- **The profile page and the header show the same name as every other Mukoko app.** A name changed in Mukoko Events left the old first and last name here. Where the whole name and its two parts disagree, the whole name now wins, because it is the one every app saves. No saved record is changed.
+- **A name saved here is no longer replaced by an older one from the sign-in service.** The save now records when the name was changed, which the platform's sync reads to tell which copy is newer.
+
 ### Changed: interests picked in any Mukoko app work here (2026-12-24)
 
 - **All 40 interests can be picked, by their real names.** The picker offered only the 24 with articles in the last month, so an interest picked in Mukoko Events could be saved on a reader's account and missing here. It now shows straight away and no longer says "Interests are unavailable right now".

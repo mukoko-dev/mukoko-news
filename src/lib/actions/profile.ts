@@ -63,10 +63,12 @@ export async function getMyProfileAction(): Promise<MyProfile | null> {
   const person = await getPersonByWorkosId(user.id)
   // Fall back to the session claims per-field: a person record that has not yet
   // been filled in by the webhook should still render a name, not a blank page.
+  // A saved whole name is complete: beside a single name the person chose, the
+  // session would only add a surname they don't use.
   return {
     ...person,
-    givenName: person.givenName ?? user.firstName ?? null,
-    familyName: person.familyName ?? user.lastName ?? null,
+    givenName: person.givenName ?? (person.name ? null : (user.firstName ?? null)),
+    familyName: person.familyName ?? (person.name ? null : (user.lastName ?? null)),
     picture: person.picture ?? user.profilePictureUrl ?? null,
   }
 }

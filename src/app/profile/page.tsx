@@ -97,10 +97,13 @@ function ProfileContent() {
   return (
     <div className="mx-auto w-full max-w-[var(--width-form)] px-[var(--page-gutter)] sm:px-[var(--page-gutter-sm)] py-[var(--page-block-reading)]">
       {/* Name and picture come from identity.persons, falling back to the
-          session claims until the record is populated. */}
+          session claims until the record is populated. The key starts the
+          form again when the record arrives: it copies the name once, and
+          would otherwise offer the session's older one for saving. */}
       <ProfileIdentity
-        firstName={profile?.givenName ?? user.firstName}
-        lastName={profile?.familyName ?? user.lastName}
+        key={profile ? 'record' : 'session'}
+        firstName={profile ? profile.givenName : user.firstName}
+        lastName={profile ? profile.familyName : user.lastName}
         email={user.email}
         pictureUrl={profile?.picture ?? user.profilePictureUrl}
       />
