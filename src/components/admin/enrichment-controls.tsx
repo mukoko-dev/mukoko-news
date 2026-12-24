@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Loader2, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Loader2, Sparkles, CheckCircle2, AlertTriangle } from '@/lib/icons';
 import { drainEnrichmentBacklog } from '@/lib/admin/gateway';
 
 /**

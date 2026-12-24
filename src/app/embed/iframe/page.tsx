@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
-import { RefreshCw, ExternalLink, Clock, MapPin, TrendingUp, Sparkles, Newspaper } from "lucide-react";
+import { RefreshCw, ExternalLink, Clock, MapPin, TrendingUp, Sparkles, Newspaper } from "@/lib/icons";
 import { type Article } from "@/lib/api";
 import { getArticlesAction } from "@/lib/actions/feed";
 import { getArticleUrl, BASE_URL, COUNTRIES } from "@/lib/constants";

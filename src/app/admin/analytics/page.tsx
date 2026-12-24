@@ -10,7 +10,7 @@ import {
   Newspaper,
   Radio,
   TrendingUp,
-} from 'lucide-react'
+} from '@/lib/icons'
 import {
   getAdminStats,
   getAdminEngagementTotals,

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Check, X, Flag, ExternalLink, Loader2 } from 'lucide-react'
+import { Check, X, Flag, ExternalLink, Loader2 } from '@/lib/icons'
 import type { AdminArticle } from '@/lib/mongodb/admin'
 import { moderateArticle } from '@/lib/admin/gateway'
 

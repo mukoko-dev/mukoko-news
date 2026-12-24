@@ -16,7 +16,7 @@ import {
   User,
   Zap,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/lib/icons'
 
 /**
  * Every place a reader can go, in one list.
@@ -32,9 +32,10 @@ import {
  * all** that could take a reader to every page, and adding a page meant
  * remembering four files.
  *
- * `DESTINATIONS` is now the single list, grouped. The **drawer**
- * (`nav-sidebar.tsx`) renders all of it, so adding a page here reaches the
- * reader with no further edit; the bottom nav is the one space-constrained
+ * `DESTINATIONS` is now the single list, grouped. The **sidebar**
+ * (`nav-sidebar.tsx`) renders all of it that the header and bottom bar don't
+ * (`sidebarItems`), so adding a page here reaches the reader with no further
+ * edit; the bottom nav is the one space-constrained
  * surface left and names its own five picks by href, so a new page can never
  * silently displace a primary one. The header's dropdown is gone — it was a
  * second, shorter copy of this same list, which is the drift this file exists
@@ -101,7 +102,7 @@ export const DESTINATIONS: Destination[] = [
   },
   {
     href: '/categories',
-    label: 'Categories',
+    label: 'Topics',
     description: 'Every topic the corpus is classified into',
     icon: Grid3x3,
     group: 'read',
@@ -186,17 +187,17 @@ export const DESTINATIONS: Destination[] = [
     group: 'about',
   },
   {
-    href: '/help',
-    label: 'Help',
-    description: 'Guides and answers',
-    icon: HelpCircle,
-    group: 'about',
-  },
-  {
     href: '/terms',
     label: 'Terms',
     description: 'Terms of use',
     icon: FileText,
+    group: 'about',
+  },
+  {
+    href: '/help',
+    label: 'Help',
+    description: 'Guides and answers',
+    icon: HelpCircle,
     group: 'about',
   },
   {
@@ -263,6 +264,23 @@ export const BOTTOM_NAV_HREFS = [
   ...ISLAND_DEFAULT_HREFS,
   ISLAND_ACCOUNT_HREF,
 ] as const
+
+/**
+ * What the sidebar leaves out: the places a reader already reaches from the
+ * bottom bar and the header's three icons, and Settings, which is the button on
+ * the profile. The sidebar holds the rest (Fawcee, 2026-12-24), so that it
+ * stays short and says something the bar doesn't.
+ */
+const REACHED_FROM_THE_BARS: ReadonlySet<string> = new Set([
+  ...BOTTOM_NAV_HREFS,
+  '/search',
+  '/settings',
+])
+
+/** The sidebar's links, group by group. A page added above appears here by itself. */
+export function sidebarItems(group: NavGroupId): Destination[] {
+  return destinationsInGroup(group).filter((d) => !REACHED_FROM_THE_BARS.has(d.href))
+}
 
 /**
  * Routes that render no app chrome at all.

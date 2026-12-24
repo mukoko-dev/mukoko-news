@@ -12,7 +12,7 @@ import {
   Moon,
   Sun,
   type LucideIcon,
-} from 'lucide-react';
+} from '@/lib/icons';
 import { formatLocalDateTime } from '@/lib/local-time';
 import {
   conditionIconKey,

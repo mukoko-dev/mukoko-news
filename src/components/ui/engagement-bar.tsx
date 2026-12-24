@@ -1,6 +1,6 @@
 "use client";
 
-import { Heart, MessageCircle, Share2, Bookmark } from "lucide-react";
+import { Heart, MessageCircle, Share2, Bookmark } from "@/lib/icons";
 
 interface EngagementBarProps {
   isLiked?: boolean;

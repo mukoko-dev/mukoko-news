@@ -111,7 +111,7 @@ describe("Profile", () => {
   it("works signed out, with a way to sign in and no name to edit", () => {
     profile();
     expect(screen.getByText("You are not signed in")).toBeInTheDocument();
-    expect(link(/^Sign in/)).toHaveAttribute(
+    expect(link("Sign in")).toHaveAttribute(
       "href",
       "/sign-in?returnTo=%2Fprofile",
     );
@@ -162,10 +162,12 @@ describe("Profile", () => {
     expect(
       await screen.findByRole("button", { name: "Football" }),
     ).toHaveAttribute("aria-pressed", "false");
-    expect(link("Sign in")).toHaveAttribute(
-      "href",
-      signInHref("/profile?tab=interests"),
-    );
+    // On the card, and beside the choices.
+    for (const signIn of screen.getAllByRole("link", { name: "Sign in" }))
+      expect(signIn).toHaveAttribute(
+        "href",
+        signInHref("/profile?tab=interests"),
+      );
   });
 
   it("opens the activities of the interests chosen on this device", async () => {
@@ -174,10 +176,12 @@ describe("Profile", () => {
     expect(
       await screen.findByRole("heading", { name: "Agriculture" }),
     ).toBeInTheDocument();
-    expect(link("Sign in")).toHaveAttribute(
-      "href",
-      signInHref("/profile?tab=activities"),
-    );
+    // On the card, and beside the choices.
+    for (const signIn of screen.getAllByRole("link", { name: "Sign in" }))
+      expect(signIn).toHaveAttribute(
+        "href",
+        signInHref("/profile?tab=activities"),
+      );
   });
 
   it("My news: saved stories and countries; the dashboard only when signed in", () => {

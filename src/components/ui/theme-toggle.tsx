@@ -1,6 +1,6 @@
 "use client";
 
-import { Moon, Sun, Monitor } from "lucide-react";
+import { Moon, Sun, Monitor } from "@/lib/icons";
 import { useTheme } from "@/components/theme-provider";
 
 export function ThemeToggle() {

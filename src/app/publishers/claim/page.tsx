@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { BadgeCheck } from 'lucide-react'
+import { BadgeCheck } from '@/lib/icons'
 import { getFullUrl } from '@/lib/constants'
 import { PublisherClaimForm } from '@/components/publisher/publisher-claim-form'
 

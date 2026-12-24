@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpCircle, RefreshCw, X } from "lucide-react";
+import { ArrowUp, RefreshCw, X } from "@/lib/icons";
 
 /**
  * The service worker's script URL is CONSTANT: the deploy identity lives in
@@ -246,7 +246,7 @@ export function ServiceWorkerRegister({
       className="fixed left-4 z-50 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-outline bg-popover p-4 shadow-lg backdrop-blur-xl bottom-[var(--bottom-nav-clearance)] lg:bottom-4 lg:w-[calc(var(--sidebar-width)-2rem)]"
     >
       <div className="flex items-start gap-3">
-        <ArrowUpCircle
+        <ArrowUp
           className="mt-0.5 h-5 w-5 shrink-0 text-primary"
           aria-hidden="true"
         />

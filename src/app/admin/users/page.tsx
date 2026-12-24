@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ArrowLeft, Users } from 'lucide-react'
+import { ArrowLeft, Users } from '@/lib/icons'
 
 export const metadata = { title: 'Users' }
 

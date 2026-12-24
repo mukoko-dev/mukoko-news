@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ExternalLink, Loader2, Check, X } from 'lucide-react'
+import { ExternalLink, Loader2, Check, X } from '@/lib/icons'
 import type { AdminSource } from '@/lib/mongodb/admin'
 import { setSourceActive } from '@/lib/admin/gateway'
 import { COUNTRIES } from '@/lib/constants'

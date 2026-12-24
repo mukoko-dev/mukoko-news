@@ -10,7 +10,7 @@ import {
   BarChart3,
   Users,
   ServerCog,
-} from 'lucide-react'
+} from '@/lib/icons'
 import { withAuth } from '@workos-inc/authkit-nextjs'
 import { resolveTier, canAccessAdmin, TIER_LABELS } from '@/lib/auth/roles'
 import { AdminSignOut } from '@/components/admin/admin-sign-out'

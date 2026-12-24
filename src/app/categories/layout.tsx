@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { getFullUrl } from "@/lib/constants";
 
 export const metadata: Metadata = {
-  title: "Categories",
+  title: "Topics",
   description:
     "Browse African news by category — politics, economy, sports, technology, health, education, entertainment, and more topics from across Africa.",
   alternates: {

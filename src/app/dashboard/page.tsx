@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { BadgeCheck, Clock, AlertCircle } from 'lucide-react'
+import { BadgeCheck, Clock, AlertCircle } from '@/lib/icons'
 import { withAuth } from '@workos-inc/authkit-nextjs'
 import { getPublisherDashboard } from '@/lib/publisher/dashboard'
 import { PublisherDashboard } from '@/components/publisher/dashboard/publisher-dashboard'

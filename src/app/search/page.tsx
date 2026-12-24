@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
-import { Search, Loader2, TrendingUp, BarChart3, X } from "lucide-react";
+import { Search, Loader2, TrendingUp, BarChart3, X } from "@/lib/icons";
 import { ArticleCard } from "@/components/article-card";
 import { Button } from "@/components/ui/button";
 import { CategoryChip } from "@/components/ui/category-chip";

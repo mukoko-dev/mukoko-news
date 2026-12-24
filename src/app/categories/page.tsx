@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/lib/icons";
 import { type Category } from "@/lib/api";
 import { getCategoriesAction } from "@/lib/actions/feed";
 import { categoryTone } from "@/lib/category-tone";
@@ -44,7 +44,7 @@ export default async function CategoriesPage() {
   return (
     <div className="mx-auto w-full max-w-[var(--width-wide)] px-[var(--page-gutter)] sm:px-[var(--page-gutter-sm)] py-[var(--page-block)]">
       <div className="mb-8">
-        <h1 className="font-serif text-3xl font-bold mb-2">Categories</h1>
+        <h1 className="font-serif text-3xl font-bold mb-2">Topics</h1>
         <p className="text-text-secondary">
           Browse news by topic
         </p>

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Clock, Layers, ChevronRight } from "lucide-react";
+import { Clock, Layers, ChevronRight } from "@/lib/icons";
 import type { StoryCluster as StoryClusterType } from "@/lib/api";
 import { isValidImageUrl, safeCssUrl, formatTimeAgo } from "@/lib/utils";
 import { imageProxyUrl } from "@/lib/image";

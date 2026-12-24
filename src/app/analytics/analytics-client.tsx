@@ -11,9 +11,9 @@ import {
   Globe2,
   Loader2,
   Search,
-  Tags,
+  Tag,
   Users,
-} from 'lucide-react'
+} from '@/lib/icons'
 import type {
   CorpusQueryResult,
   CoverageConcentration,
@@ -922,7 +922,7 @@ export default function AnalyticsClient({
               <Section
                 title="Topics"
                 caption="Ranked from AI-extracted keywords — not raw feed categories, which are mostly section boilerplate."
-                icon={Tags}
+                icon={Tag}
               >
                 <BarList total={result.total} items={keywordItems} />
               </Section>

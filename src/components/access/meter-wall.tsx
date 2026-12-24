@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Lock } from "lucide-react";
+import { Lock } from "@/lib/icons";
 
 /**
  * What a reader sees when they reach the end of an allowance.

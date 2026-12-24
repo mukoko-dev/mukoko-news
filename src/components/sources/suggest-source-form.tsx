@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
-import { CheckCircle2, Loader2, Send } from 'lucide-react'
+import { CheckCircle2, Loader2, Send } from '@/lib/icons'
 import { useAuth } from '@workos-inc/authkit-nextjs/components'
 import { COUNTRIES } from '@/lib/constants'
 import { suggestSource } from '@/lib/sources/actions'

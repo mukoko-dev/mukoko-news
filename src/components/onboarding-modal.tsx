@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { X, Sparkles } from "lucide-react";
+import { X, Sparkles } from "@/lib/icons";
 import { usePreferences } from "@/contexts/preferences-context";
 import { useLegal } from "@/contexts/legal-context";
 import { STATIC_COUNTRIES, type CountryOption } from "@/lib/countries";

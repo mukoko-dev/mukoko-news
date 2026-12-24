@@ -1,4 +1,4 @@
-import { Bookmark, Heart, Share2 } from 'lucide-react'
+import { Bookmark, Heart, Share2 } from '@/lib/icons'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

@@ -6,7 +6,7 @@ import {
   TrendingUp,
   ChevronRight,
   AlertCircle,
-} from 'lucide-react'
+} from '@/lib/icons'
 import { getAdminStats, type AdminStats } from '@/lib/mongodb/admin'
 
 export const metadata = { title: 'Dashboard' }
