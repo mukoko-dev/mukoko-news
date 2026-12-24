@@ -13,9 +13,8 @@ const mockFetch = vi.fn()
 const getTopicTimeline = vi.fn()
 
 function configure() {
-  vi.stubEnv('NYUCHI_API_URL', 'https://api.nyuchi.com')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', 'nyk_news')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', 'nys_secret')
+  vi.stubEnv('SERVERS_API_URL', 'https://api.nyuchiservers.com')
+  vi.stubEnv('SERVERS_API_KEY', 'nyk_news.nys_secret')
 }
 
 const DOC = {
@@ -41,9 +40,8 @@ const SOURCE = {
 beforeEach(() => {
   vi.resetModules()
   vi.stubGlobal('fetch', mockFetch)
-  vi.stubEnv('NYUCHI_API_URL', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', '')
+  vi.stubEnv('SERVERS_API_URL', '')
+  vi.stubEnv('SERVERS_API_KEY', '')
   vi.stubEnv('NEWS_DATA_SOURCE', '')
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -78,7 +76,7 @@ describe('getTopicTimelineAction', () => {
     const result = await (await action())('Cholera')
 
     const [url, init] = mockFetch.mock.calls[0]
-    expect(url).toBe('https://api.nyuchi.com/v1/news/topics/cholera/articles?days=30&limit=100')
+    expect(url).toBe('https://api.nyuchiservers.com/v1/news/topics/cholera/articles?days=30&limit=100')
     expect(init.next).toEqual({ revalidate: 300, tags: ['topic', 'topic:cholera'] })
     expect(result.ok).toBe(true)
     expect(result.total).toBe(41)
