@@ -154,3 +154,62 @@ export async function rejectPublisherClaim(
 export async function drainEnrichmentBacklog(): Promise<GatewayResult> {
   return callGateway('/api/admin/enrich/backlog', { method: 'POST' })
 }
+
+/** A reader's suggestion waiting for review (gateway: GET /api/admin/source-suggestions). */
+export interface SourceSuggestion {
+  id: string
+  name: string
+  url: string
+  countryCode: string
+  feedUrl: string | null
+  note: string | null
+  /** How many readers have asked for this source. */
+  readers: number
+}
+
+/** The gateway's own words for a refusal staff can act on, such as "no feed was found". */
+function withReason(res: GatewayResult): GatewayResult {
+  const reason = (res.data as { error?: unknown } | undefined)?.error
+  return !res.ok && res.status < 500 && typeof reason === 'string' ? { ...res, error: reason } : res
+}
+
+/** Sources readers have suggested, most asked-for first. */
+export async function getSourceSuggestions(): Promise<GatewayResult<{ suggestions: SourceSuggestion[] }>> {
+  return callGateway('/api/admin/source-suggestions', { method: 'GET' })
+}
+
+/**
+ * Approve a suggestion (gateway: POST /api/admin/source-suggestions/:id/approve).
+ * The gateway finds a working feed, or reads `feedUrl`, and starts collecting it.
+ */
+export async function approveSourceSuggestion(id: string, feedUrl?: string): Promise<GatewayResult> {
+  const safeId = parseOrDefault(idSchema, id, null)
+  if (!safeId) {
+    return { ok: false, status: 400, error: 'Invalid suggestion id' }
+  }
+  const safeFeedUrl = parseOrDefault(boundedTextSchema(500), feedUrl, undefined)
+  return withReason(
+    await callGateway(`/api/admin/source-suggestions/${encodeURIComponent(safeId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ feedUrl: safeFeedUrl }),
+    }),
+  )
+}
+
+/** Reject a suggestion (gateway: POST /api/admin/source-suggestions/:id/reject). */
+export async function rejectSourceSuggestion(id: string, rejectionReason: string): Promise<GatewayResult> {
+  const safeId = parseOrDefault(idSchema, id, null)
+  if (!safeId) {
+    return { ok: false, status: 400, error: 'Invalid suggestion id' }
+  }
+  const safeReason = parseOrDefault(boundedTextSchema(1000), rejectionReason?.trim(), '')
+  if (!safeReason) {
+    return { ok: false, status: 400, error: 'A rejection reason is required.' }
+  }
+  return withReason(
+    await callGateway(`/api/admin/source-suggestions/${encodeURIComponent(safeId)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ rejectionReason: safeReason }),
+    }),
+  )
+}

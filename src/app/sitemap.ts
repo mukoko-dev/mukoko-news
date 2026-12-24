@@ -22,6 +22,7 @@ const STATIC_PAGES = [
   '/newsbytes',
   '/search',
   '/sources',
+  '/sources/suggest',
   '/categories',
   '/insights',
   '/analytics',

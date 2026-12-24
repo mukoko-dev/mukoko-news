@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — readers can suggest a news source (#352, 2026-12-24)
+
+- **`/sources/suggest` asks for a name, a website and a country.** Any signed-in reader can send one, from a button on the Sources page. The gateway queues it (`POST /api/user/source-suggestions`), and says so when we already carry the source or have turned it down.
+- **Staff decide on `/admin/sources`.** Suggestions are listed most asked-for first. Approving finds the outlet's feed and starts collecting it; rejecting needs a reason. Needs the gateway release that adds these routes.
+
 ### Fixed — article counts on the source directory (2026-12-24, refs #240)
 
 - **Sources and Discover show how many articles each source really has.** They showed a stored counter that grows every time a feed is read: 57 million in total for about 840,000 articles, and 90,250 for NewsDay, which has 1,612. The number is now counted from the published articles and kept for 15 minutes. If it cannot be counted, the pages leave it out instead of showing zero.

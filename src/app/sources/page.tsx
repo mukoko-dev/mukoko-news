@@ -12,6 +12,7 @@ import {
   BadgeCheck,
   RadioTower,
   Lock,
+  Plus,
 } from "lucide-react";
 import { SourceIcon } from "@/components/ui/source-icon";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
@@ -283,6 +284,13 @@ export default function SourcesPage() {
               ? `${stats.total} sources aggregating ${stats.totalArticles.toLocaleString()} articles across Africa.`
               : `${stats.total} sources across Africa.`}
           </p>
+          <Link
+            href="/sources/suggest"
+            className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Suggest a source
+          </Link>
         </div>
 
         {/* Stats bar */}
@@ -419,7 +427,10 @@ export default function SourcesPage() {
         <div className="space-y-3">
           {filteredSources.length === 0 ? (
             <div className="text-center py-16 text-text-secondary">
-              No sources match your filters.
+              No sources match your filters.{" "}
+              <Link href="/sources/suggest" className="font-medium text-secondary hover:underline">
+                Suggest one we are missing
+              </Link>
             </div>
           ) : (
             filteredSources.map((source) => (

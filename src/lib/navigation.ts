@@ -8,6 +8,7 @@ import {
   Home,
   LineChart,
   Newspaper,
+  Plus,
   Radio,
   Search,
   Shield,
@@ -149,6 +150,13 @@ export const DESTINATIONS: Destination[] = [
     icon: LineChart,
     group: 'data',
     needsAccount: true,
+  },
+  {
+    href: '/sources/suggest',
+    label: 'Suggest a source',
+    description: 'Tell us about a newsroom we are missing',
+    icon: Plus,
+    group: 'publishers',
   },
   {
     href: '/publishers/claim',
