@@ -19,18 +19,10 @@ import { LegalProvider } from '@/contexts/legal-context';
  * fallback that keeps the step usable when the read cannot answer.
  */
 
-const mockCategories = vi.fn();
 const mockCountries = vi.fn();
 const mockCountryList = vi.fn();
 
-// The picker reads who is signed in through AuthKit, which this suite does not need.
-vi.mock('@workos-inc/authkit-nextjs/components', () => ({
-  useAuth: () => ({ user: null, loading: false }),
-}));
-vi.mock('@/lib/actions/picks', () => ({ getMyPicksAction: vi.fn(), setMyPickAction: vi.fn() }));
-
-vi.mock('@/lib/actions/feed', () => ({
-  getCategoriesAction: () => mockCategories(),
+vi.mock("@/lib/actions/feed", () => ({
   getTopCountriesAction: (limit: number) => mockCountries(limit),
   // The country list itself now comes from `places`, the domain that owns
   // geography — `getTopCountriesAction` only says which of them the corpus is
@@ -53,8 +45,7 @@ function renderModal() {
 beforeEach(async () => {
   vi.clearAllMocks();
   localStorage.clear();
-  mockCategories.mockResolvedValue([]);
-  const { STATIC_COUNTRIES } = await import('@/lib/countries');
+  const { STATIC_COUNTRIES } = await import("@/lib/countries");
   mockCountryList.mockResolvedValue(STATIC_COUNTRIES);
 });
 

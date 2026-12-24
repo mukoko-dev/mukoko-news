@@ -13,7 +13,7 @@ import {
   CheckCircle,
   AlertTriangle,
   HelpCircle,
-  type BrandIcon,
+  type LucideIcon,
 } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
 
 type FactCheckStatus = "verified" | "disputed" | "unverified" | "false" | "pending";
 
-const factCheckConfig: Record<FactCheckStatus, { label: string; color: string; icon: BrandIcon }> = {
+const factCheckConfig: Record<FactCheckStatus, { label: string; color: string; icon: LucideIcon }> = {
   verified: { label: "Verified", color: "var(--status-success, #64FFDA)", icon: CheckCircle },
   disputed: { label: "Disputed", color: "var(--status-warning, #FFD740)", icon: AlertTriangle },
   unverified: { label: "Unverified", color: "var(--status-neutral, #6B6B66)", icon: HelpCircle },

@@ -498,3 +498,6 @@ export function NyuchiHarness(props: NyuchiHarnessProps) {
 }
 
 export type { NyuchiHarnessProps, ScopedLogger, MotionConfig, HealthReporter, HealthStatus };
+
+/** The name Mzizi components call it by now. */
+export { useNyuchiHarness as useMziziHarness };

@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: Profile and Settings pages, the same as in every Mukoko app (2026-12-24)
+
+- **Profile has four tabs: You, Interests, Activities and My news.** Interests and activities are picked on the page, in the same list as Mukoko Weather and Mukoko Events, instead of a pop-up box. My news holds saved stories, countries and, for publishers, their dashboard.
+- **Settings is a page of its own at `/settings`**, with General, Notifications, Privacy and Security. Theme, contrast, help and sign out moved there from the old profile page. Notifications says plainly that Mukoko News sends none.
+- **New: see where you are signed in, and sign out a device.** It is under Settings, Security.
+- **Links to the other Mukoko apps** are under Profile, Bundu apps.
+- **Profile and Settings are never kept on the device by the offline cache**, because they hold a name and email.
+- The parts are from the Mzizi registry, 4.57.0. Saved countries, interests and names are unchanged.
+
 ### Changed: one interest is saved at a time, the same as in every Mukoko app (2026-12-24)
 
 - **Two open apps no longer undo each other.** Each press adds or removes one interest. The whole list used to be written back, which could bring back an interest removed in Mukoko Events a moment before.

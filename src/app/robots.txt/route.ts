@@ -31,6 +31,7 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /profile
+Disallow: /settings
 Disallow: /saved
 Disallow: /embed/iframe
 Allow: /api/schema

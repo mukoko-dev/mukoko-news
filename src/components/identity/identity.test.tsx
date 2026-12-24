@@ -1,0 +1,286 @@
+/** The identity module: the Profile and Settings pages every Mukoko app shares. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+const page = vi.hoisted(() => ({ search: "", pathname: "/profile" }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  usePathname: () => page.pathname,
+  useSearchParams: () => new URLSearchParams(page.search),
+  useRouter: () => ({ push }),
+}));
+const signOut = vi.hoisted(() => vi.fn());
+vi.mock("@workos-inc/authkit-nextjs/components", () => ({
+  useAuth: () => ({ user: null, loading: false, signOut }),
+}));
+const updateProfileAction = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/actions/profile", () => ({ updateProfileAction }));
+vi.mock("@/lib/actions/picks", () => ({
+  getMyPicksAction: vi.fn(),
+  setMyPickAction: vi.fn(),
+}));
+vi.mock("@/lib/actions/feed", () => ({
+  getCountriesAction: vi.fn().mockRejectedValue(new Error("offline")),
+}));
+const devices = vi.hoisted(() => ({
+  getMyDevicesAction: vi.fn(),
+  signOutDeviceAction: vi.fn(),
+}));
+vi.mock("@/lib/actions/devices", () => devices);
+
+import { AccountInterestsProvider } from "@/components/account-interests";
+import { ThemeProvider } from "@/components/theme-provider";
+import { PreferencesProvider } from "@/contexts/preferences-context";
+import { allowsLine, roleLabel } from "@/lib/membership-words";
+import {
+  PROFILE_TABS,
+  profileHref,
+  SETTINGS_TABS,
+  settingsHref,
+  signInHref,
+} from "@/lib/identity-links";
+import { inAppHref } from "./IdentityPage";
+import { ProfileView } from "./ProfileView";
+import { SettingsView } from "./SettingsView";
+
+const person = {
+  name: "Tendai Moyo",
+  email: "tendai@example.com",
+  pictureUrl: null,
+};
+type Props = React.ComponentProps<typeof ProfileView>;
+
+const show = (children: React.ReactNode) =>
+  render(
+    <ThemeProvider>
+      <PreferencesProvider>
+        <AccountInterestsProvider>{children}</AccountInterestsProvider>
+      </PreferencesProvider>
+    </ThemeProvider>,
+  );
+const profile = (search = "", props: Partial<Props> = {}) => {
+  page.search = search;
+  page.pathname = "/profile";
+  return show(
+    <ProfileView
+      person={null}
+      organizations={[]}
+      adminTier={null}
+      {...props}
+    />,
+  );
+};
+const settings = (search = "", who: typeof person | null = null) => {
+  page.search = search;
+  page.pathname = "/settings";
+  return show(<SettingsView person={who} />);
+};
+const link = (name: string | RegExp) => screen.getByRole("link", { name });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  window.matchMedia ??= vi.fn().mockReturnValue({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+});
+
+it("has the agreed tabs, the first at the page's own address", () => {
+  expect(PROFILE_TABS.map((t) => t.label)).toEqual([
+    "You",
+    "Interests",
+    "Activities",
+    "My news",
+  ]);
+  expect(SETTINGS_TABS.map((t) => t.label)).toEqual([
+    "General",
+    "Notifications",
+    "Privacy",
+    "Security",
+  ]);
+  expect(profileHref()).toBe("/profile");
+  expect(settingsHref("security")).toBe("/settings?tab=security");
+  expect(signInHref("/profile?tab=interests")).toBe(
+    "/sign-in?returnTo=%2Fprofile%3Ftab%3Dinterests",
+  );
+});
+
+describe("Profile", () => {
+  it("works signed out, with a way to sign in and no name to edit", () => {
+    profile();
+    expect(screen.getByText("You are not signed in")).toBeInTheDocument();
+    expect(link(/^Sign in/)).toHaveAttribute(
+      "href",
+      "/sign-in?returnTo=%2Fprofile",
+    );
+    expect(screen.queryByRole("button", { name: /name/i })).toBeNull();
+    expect(screen.queryByText("Admin console")).toBeNull();
+  });
+
+  it("shows the name and email, and no list that may not have been read", () => {
+    profile("", { person });
+    expect(screen.getByText("Tendai Moyo")).toBeInTheDocument();
+    expect(screen.getByText("tendai@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("Your organizations")).toBeNull();
+  });
+
+  it("shows memberships in words, and the admin row only to staff", () => {
+    profile("", {
+      person,
+      adminTier: "Editor",
+      organizations: [
+        {
+          entityId: "e1",
+          entityName: "Harare Weekly",
+          entityType: "organization",
+          role: "admin",
+          title: null,
+          capabilities: ["entity:read", "entity:manage"],
+        },
+      ],
+    });
+    expect(screen.getByText("Harare Weekly")).toBeInTheDocument();
+    expect(link(/Admin console/)).toHaveAttribute("href", "/admin");
+  });
+
+  it("saves one full name and shows it", async () => {
+    updateProfileAction.mockResolvedValue({ ok: true });
+    profile("", { person });
+    fireEvent.click(screen.getByRole("button", { name: /name/i }));
+    const field = screen.getByRole("textbox");
+    expect(field).toHaveValue("Tendai Moyo");
+    fireEvent.change(field, { target: { value: "Rudo Moyo" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save/i }));
+    expect(await screen.findByText("Rudo Moyo")).toBeInTheDocument();
+    expect(updateProfileAction).toHaveBeenCalledWith({ name: "Rudo Moyo" });
+  });
+
+  it("asks a signed-out reader to sign in to keep interests and activities", async () => {
+    profile("tab=interests");
+    expect(
+      await screen.findByRole("button", { name: "Football" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(link("Sign in")).toHaveAttribute(
+      "href",
+      signInHref("/profile?tab=interests"),
+    );
+  });
+
+  it("opens the activities of the interests chosen on this device", async () => {
+    localStorage.setItem("mukoko-interests", JSON.stringify(["agriculture"]));
+    profile("tab=activities");
+    expect(
+      await screen.findByRole("heading", { name: "Agriculture" }),
+    ).toBeInTheDocument();
+    expect(link("Sign in")).toHaveAttribute(
+      "href",
+      signInHref("/profile?tab=activities"),
+    );
+  });
+
+  it("My news: saved stories and countries; the dashboard only when signed in", () => {
+    profile("tab=news");
+    expect(link(/Saved stories/)).toHaveAttribute("href", "/saved");
+    expect(
+      screen.getByRole("button", { name: "Add a country" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Publisher dashboard")).toBeNull();
+  });
+
+  it("the Bundu apps section names this app and leaves the family app out", () => {
+    profile("section=apps");
+    expect(screen.getByText("You are here")).toBeInTheDocument();
+    expect(screen.queryByText("Bundu Family")).toBeNull();
+  });
+});
+
+describe("Settings", () => {
+  it("changes the theme and the contrast at once", async () => {
+    settings();
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
+    fireEvent.click(screen.getByRole("radio", { name: "Higher" }));
+    await waitFor(() =>
+      expect(document.documentElement).toHaveAttribute("data-contrast", "more"),
+    );
+  });
+
+  it("offers sign out only to someone signed in", () => {
+    settings().unmount();
+    expect(screen.queryByText("Sign out")).toBeNull();
+    settings("", person);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(signOut).toHaveBeenCalledWith({ returnTo: "/" });
+  });
+
+  it("says plainly that News sends no notifications", () => {
+    settings("tab=notifications");
+    expect(
+      screen.getByText("Mukoko News sends no notifications"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("lists where the reader is signed in and signs another device out", async () => {
+    const device = {
+      os: "android",
+      browser: "chrome",
+      formFactor: "phone",
+      signedInAt: "2026-12-20T12:00:00Z",
+      lastActiveAt: "2026-12-24T09:00:00Z",
+    };
+    devices.getMyDevicesAction.mockResolvedValue([
+      { ...device, id: "s1", label: "Chrome on Windows", current: true },
+      { ...device, id: "s2", label: "Chrome on Android", current: false },
+    ]);
+    devices.signOutDeviceAction.mockResolvedValue({ ok: true });
+    settings("tab=security", person);
+    expect(await screen.findByText("Chrome on Android")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
+    await waitFor(() =>
+      expect(screen.queryByText("Chrome on Android")).toBeNull(),
+    );
+    expect(devices.signOutDeviceAction).toHaveBeenCalledWith("s2");
+  });
+
+  it("says so when the devices could not be read, never that there are none", async () => {
+    devices.getMyDevicesAction.mockResolvedValue(null);
+    settings("tab=security", person);
+    expect(await screen.findByRole("alert")).toHaveTextContent("did not load");
+  });
+});
+
+it("puts a membership in words", () => {
+  expect(allowsLine(["entity:read"])).toBe("You can see it");
+  expect(allowsLine(["entity:read", "entity:manage", "entity:members"])).toBe(
+    "You can see, change and add people to it",
+  );
+  expect(allowsLine([])).toBe("");
+  expect(roleLabel("Head of News", "admin")).toBe("Head of News");
+  expect(roleLabel(null, "admin")).toBe("Admin");
+  expect(roleLabel(null, null)).toBe("Member");
+});
+
+it("changes page inside the app, and leaves the rest to the browser", () => {
+  const press = (href: string, over = {}) => {
+    const target = document.createElement("a");
+    target.setAttribute("href", href);
+    return inAppHref({
+      target,
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      ...over,
+    });
+  };
+  expect(press("/settings?tab=privacy")).toBe("/settings?tab=privacy");
+  expect(press("/help", { metaKey: true })).toBeNull();
+  expect(press("https://weather.mukoko.com")).toBeNull();
+  expect(press("//weather.mukoko.com")).toBeNull();
+  expect(press("/sign-in?returnTo=%2Fprofile")).toBeNull();
+});

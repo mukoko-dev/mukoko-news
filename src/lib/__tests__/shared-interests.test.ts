@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canPick, picksOf } from "@/lib/person-picks";
-import { activityGroups, SHARED_INTERESTS } from "@/lib/shared-interests";
+import { SHARED_INTERESTS } from "@/lib/shared-interests";
 
 describe("the shared list", () => {
   it("holds 40 interests and 55 activities, each once", () => {
@@ -12,26 +12,6 @@ describe("the shared list", () => {
     expect(interests).toHaveLength(40);
     expect(new Set(activities).size).toBe(55);
     expect(activities).toHaveLength(55);
-  });
-});
-
-describe("activityGroups", () => {
-  it("shows chosen interests that have activities, in list order", () => {
-    const groups = activityGroups(["football", "music", "agriculture"], []);
-    expect(groups.map((g) => g.id)).toEqual(["agriculture", "football"]);
-  });
-
-  it("keeps activities whose interest is not chosen, under their own heading", () => {
-    const groups = activityGroups(["football"], ["football", "crop-farming"]);
-    expect(groups.map((g) => g.label)).toEqual([
-      "Football",
-      "Other activities you chose",
-    ]);
-    expect(groups[1].activities.map((a) => a.id)).toEqual(["crop-farming"]);
-  });
-
-  it("is empty when nothing is chosen", () => {
-    expect(activityGroups([], [])).toEqual([]);
   });
 });
 

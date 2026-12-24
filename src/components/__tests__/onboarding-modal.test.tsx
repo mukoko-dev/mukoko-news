@@ -1,7 +1,6 @@
 /**
  * Tests for OnboardingModal component
  * Tests rendering, country selection, and accessibility
- * Note: Category tests are limited due to mock complexity with async loading
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -11,25 +10,6 @@ import { PreferencesProvider } from '@/contexts/preferences-context';
 // See the note in onboarding-countries.test.tsx: the picker stands down while
 // the terms screen is up, so the suite supplies an accepted legal context.
 import { LegalProvider } from '@/contexts/legal-context';
-
-// The picker reads who is signed in through AuthKit, which this suite does not need.
-vi.mock('@workos-inc/authkit-nextjs/components', () => ({
-  useAuth: () => ({ user: null, loading: false }),
-}));
-vi.mock('@/lib/actions/picks', () => ({ getMyPicksAction: vi.fn(), setMyPickAction: vi.fn() }));
-
-// Mock the entire api module
-vi.mock('@/lib/api', () => ({
-  api: {
-    getCategories: vi.fn(() => Promise.resolve({
-      categories: [
-        { id: 'politics', name: 'Politics', slug: 'politics' },
-        { id: 'sports', name: 'Sports', slug: 'sports' },
-        { id: 'economy', name: 'Economy', slug: 'economy' },
-      ]
-    })),
-  },
-}));
 
 // Mock localStorage
 const localStorageMock = (() => {
@@ -144,12 +124,15 @@ describe('OnboardingModal', () => {
       });
     });
 
-    it('should display Topics you like section', async () => {
+    it("leaves interests to the profile, where they are chosen in every app", async () => {
       renderWithProvider();
 
-      await waitFor(() => {
-        expect(screen.getByText('Topics you like')).toBeInTheDocument();
-      });
+      const link = await screen.findByRole("link", { name: "your profile" });
+      expect(link).toHaveAttribute("href", "/profile?tab=interests");
+      expect(screen.queryByText("Topics you like")).not.toBeInTheDocument();
+
+      fireEvent.click(link);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
     it('should have accessible dialog role', async () => {
@@ -283,16 +266,6 @@ describe('OnboardingModal', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('group', { name: /Your region/ })).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('customize hint', () => {
-    it('should show hint about Discover page', async () => {
-      renderWithProvider();
-
-      await waitFor(() => {
-        expect(screen.getByText('Customize more in Discover')).toBeInTheDocument();
       });
     });
   });

@@ -53,6 +53,7 @@ const PAGE_ROUTES = [
   "/admin",
   "/insights",
   "/profile",
+  "/settings",
 ];
 const EMBED_ROUTES = ["/embed", "/embed/iframe"];
 const API_ROUTES = [

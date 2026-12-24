@@ -209,31 +209,3 @@ const ACTIVITY_IDS = new Set(
 
 export const isInterestId = (id: string): boolean => INTEREST_IDS.has(id);
 export const isActivityId = (id: string): boolean => ACTIVITY_IDS.has(id);
-
-/** The heading for activities whose interest is not chosen. */
-export const OTHER_ACTIVITIES: PickOption = {
-  id: "other-activities",
-  label: "Other activities you chose",
-};
-
-/**
- * What the Activities tab shows: the activities of each chosen interest, in
- * list order, then the activities still chosen under an interest that is not.
- * Without that last group they could not be seen or removed.
- */
-export function activityGroups(
-  interests: readonly string[],
-  activities: readonly string[],
-): SharedInterest[] {
-  const chosen = new Set(interests);
-  const picked = new Set(activities);
-  const groups = SHARED_INTERESTS.filter(
-    (i) => chosen.has(i.id) && i.activities.length > 0,
-  );
-  const others = SHARED_INTERESTS.filter((i) => !chosen.has(i.id)).flatMap(
-    (i) => i.activities.filter((a) => picked.has(a.id)),
-  );
-  return others.length > 0
-    ? [...groups, { ...OTHER_ACTIVITIES, activities: others }]
-    : groups;
-}

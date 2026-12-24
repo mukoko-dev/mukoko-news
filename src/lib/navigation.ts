@@ -11,6 +11,7 @@ import {
   Plus,
   Radio,
   Search,
+  Settings,
   Shield,
   User,
   Zap,
@@ -23,7 +24,7 @@ import {
  * ## Why this file exists
  *
  * Four surfaces used to navigate this app — the header's dropdown, the mobile
- * bottom nav, the footer and `/profile` — and each carried its own
+ * bottom nav, the footer and the old `/profile` — and each carried its own
  * hand-written array. They had drifted: the header dropdown listed ten
  * destinations and omitted `/sources`, `/about`, `/terms`, `/privacy` and
  * `/publishers/claim`; the footer listed five, none of which were reading
@@ -49,9 +50,7 @@ export interface Destination {
   label: string
   /**
    * The bottom bar's label. Set only where the full label does not fit a
-   * 60px-wide slot — an explicit field rather than truncating `label` at
-   * render time, because "Profile & settings" and "NewsBytes" want different
-   * answers and a string-splitting rule gets one of them wrong.
+   * 60px-wide slot.
    */
   shortLabel?: string
   /** One line, used where a surface has room to explain the destination. */
@@ -130,10 +129,16 @@ export const DESTINATIONS: Destination[] = [
   },
   {
     href: '/profile',
-    label: 'Profile & settings',
-    shortLabel: 'Profile',
-    description: 'Your account, feed preferences, appearance and accessibility',
+    label: 'Profile',
+    description: 'Your name, interests, activities and news preferences',
     icon: User,
+    group: 'yours',
+  },
+  {
+    href: '/settings',
+    label: 'Settings',
+    description: 'Theme, contrast, privacy and where you are signed in',
+    icon: Settings,
     group: 'yours',
   },
   {
