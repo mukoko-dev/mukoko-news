@@ -1,5 +1,6 @@
 import type { Db } from 'mongodb'
 import { getDomainDb } from './client'
+import { picksOf, pickUpdate, type PersonPicks, type PickKind } from '@/lib/person-picks'
 
 /**
  * Reads and writes for the signed-in user's own person record.
@@ -124,7 +125,6 @@ export interface PersonPatch {
   familyName?: string
   name?: string
   preferredUsername?: string
-  interests?: string[]
 }
 
 /**
@@ -143,7 +143,6 @@ export async function updatePersonByWorkosId(
   if (patch.familyName !== undefined) set.familyName = patch.familyName
   if (patch.name !== undefined) set.name = patch.name
   if (patch.preferredUsername !== undefined) set.preferredUsername = patch.preferredUsername
-  if (patch.interests !== undefined) set.interests = patch.interests
   if (Object.keys(set).length === 0) return true
 
   const now = new Date()
@@ -164,6 +163,45 @@ export async function updatePersonByWorkosId(
     return result.matchedCount > 0
   } catch (error) {
     console.error('[identity] updatePersonByWorkosId failed:', error)
+    return false
+  }
+}
+
+/** The reader's interests and activities, or null when their record could not be read. */
+export async function getPicksByWorkosId(workosUserId: string): Promise<PersonPicks | null> {
+  try {
+    const db = await getIdentityDb()
+    const doc = await db
+      .collection('persons')
+      .findOne(
+        { workosUserId, isActive: { $ne: false } },
+        { projection: { interests: 1, activities: 1 } }
+      )
+    return doc ? picksOf({ interests: doc.interests, activities: doc.activities }) : null
+  } catch (error) {
+    console.error('[identity] getPicksByWorkosId failed:', error)
+    return null
+  }
+}
+
+/** Add or remove one interest or activity on the reader's own record. No upsert, as above. */
+export async function updatePickByWorkosId(
+  workosUserId: string,
+  kind: PickKind,
+  id: string,
+  on: boolean
+): Promise<boolean> {
+  try {
+    const db = await getIdentityDb()
+    const result = await db
+      .collection('persons')
+      .updateOne(
+        { workosUserId, isActive: { $ne: false } },
+        pickUpdate(kind, id, on, new Date())
+      )
+    return result.matchedCount > 0
+  } catch (error) {
+    console.error('[identity] updatePickByWorkosId failed:', error)
     return false
   }
 }

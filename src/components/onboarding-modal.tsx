@@ -8,6 +8,8 @@ import { getCategoryEmoji } from "@/lib/constants";
 import { STATIC_COUNTRIES, type CountryOption } from "@/lib/countries";
 import { type Category } from "@/lib/api";
 import { STATIC_INTERESTS } from "@/lib/interests";
+import { isInterestId } from "@/lib/shared-interests";
+import { useSharedInterests } from "@/lib/use-shared-interests";
 import { getCategoriesAction, getTopCountriesAction, getCountriesAction } from "@/lib/actions/feed";
 
 // Number of quick-pick items to show
@@ -19,10 +21,9 @@ export function OnboardingModal() {
     showOnboarding,
     selectedCountries,
     toggleCountry,
-    selectedCategories,
-    toggleCategory,
     completeOnboarding,
   } = usePreferences();
+  const { selected: selectedInterests, onToggle, loading: interestsLoading } = useSharedInterests();
 
   // Both of these want the first visit. The terms screen has to win: it asks
   // for a decision about using the app at all, and a preferences picker stacked
@@ -102,9 +103,10 @@ export function OnboardingModal() {
       : countries.slice(0, QUICK_COUNTRIES_COUNT);
   // The busiest categories first; the start of the interest list when that read
   // fails, so the step is never a heading with nothing under it.
+  const offered = categories.filter((c) => isInterestId(c.id));
   const quickCategories: Category[] = (
-    categories.length > 0
-      ? categories
+    offered.length > 0
+      ? offered
       : STATIC_INTERESTS.map((i) => ({ id: i.slug, slug: i.slug, name: i.name }))
   ).slice(0, QUICK_CATEGORIES_COUNT);
 
@@ -180,11 +182,13 @@ export function OnboardingModal() {
           ) : (
             <div className="flex flex-wrap gap-2 justify-center" role="group" aria-labelledby="category-label">
               {quickCategories.map((category) => {
-                const isSelected = selectedCategories.includes(category.id);
+                const isSelected = selectedInterests.includes(category.id);
                 return (
                   <button
                     key={category.id}
-                    onClick={() => toggleCategory(category.id)}
+                    // A pick that was not saved stays unmarked.
+                    onClick={() => void onToggle(category.id, !isSelected).catch(() => {})}
+                    disabled={interestsLoading}
                     className={`px-3 py-1.5 rounded-full text-sm font-medium transition-all ${
                       isSelected
                         ? "bg-primary text-on-primary"
@@ -206,7 +210,7 @@ export function OnboardingModal() {
             onClick={handleGetStarted}
             className="w-full py-3 px-6 rounded-xl bg-primary text-on-primary font-semibold hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
-            {selectedCategories.length > 0 || selectedCountries.length > 0
+            {selectedInterests.length > 0 || selectedCountries.length > 0
               ? "Start Reading"
               : "Show Me News"}
           </button>

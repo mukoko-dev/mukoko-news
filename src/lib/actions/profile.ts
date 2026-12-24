@@ -34,7 +34,6 @@ import {
   updatePersonByWorkosId,
   type MyProfile,
 } from '@/lib/mongodb/identity'
-import { MAX_LIST_ENTRIES } from '@/lib/safety'
 
 /**
  * A display name, not free text. Bounded because it is rendered in the header
@@ -45,13 +44,6 @@ const nameSchema = z
   .string()
   .transform((v) => v.replace(/[\u0000-\u001F\u007F]/g, '').trim())
   .refine((v) => v.length <= 60)
-
-/** Category slugs, matching what `interests` already holds (`ai-machine-learning`). */
-const interestSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
 
 export type ProfileResult = { ok: true } | { ok: false; error: string }
 
@@ -107,28 +99,6 @@ export async function updateProfileAction(input: {
   }
 
   await mirrorNameToWorkOS(user.id, first.data, last.data)
-  revalidatePath('/profile')
-  return { ok: true }
-}
-
-/** Replace the signed-in user's interest categories. */
-export async function updateInterestsAction(interests: unknown): Promise<ProfileResult> {
-  const { user } = await withAuth()
-  if (!user) return { ok: false, error: 'Sign in required' }
-
-  const list = Array.isArray(interests) ? interests : []
-  const clean = Array.from(
-    new Set(
-      list.flatMap((value) => {
-        const parsed = interestSchema.safeParse(value)
-        return parsed.success ? [parsed.data] : []
-      })
-    )
-  ).slice(0, MAX_LIST_ENTRIES)
-
-  const written = await updatePersonByWorkosId(user.id, { interests: clean })
-  if (!written) return { ok: false, error: 'Could not save your interests.' }
-
   revalidatePath('/profile')
   return { ok: true }
 }

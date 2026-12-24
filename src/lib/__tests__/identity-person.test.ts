@@ -6,7 +6,7 @@ vi.mock('@/lib/mongodb/client', () => ({
   getDomainDb: async () => ({ collection: () => ({ findOne, updateOne }) }),
 }));
 
-import { getPersonByWorkosId, updatePersonByWorkosId } from '@/lib/mongodb/identity';
+import { getPersonByWorkosId, updatePersonByWorkosId, updatePickByWorkosId } from '@/lib/mongodb/identity';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -43,7 +43,9 @@ describe('updatePersonByWorkosId', () => {
   });
 
   it('does not mark it for interests, which WorkOS never holds', async () => {
-    await updatePersonByWorkosId('user_me', { interests: ['technology'] });
-    expect(updateOne.mock.calls[0][1].$set).not.toHaveProperty('profileUpdatedAt');
+    await updatePickByWorkosId('user_me', 'interests', 'technology', true);
+    const [{ $set }] = updateOne.mock.calls[0][1];
+    expect($set).toHaveProperty('interests');
+    expect($set).not.toHaveProperty('profileUpdatedAt');
   });
 });
