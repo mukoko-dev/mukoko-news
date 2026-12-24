@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: text sizes and the picture's colour on Profile and Settings (2026-12-24)
+
+- **Profile and Settings have their own text sizes, spacing and picture colour back.** The last update of Mzizi's stylesheet dropped the line that loaded this app's values for them. The two pages now load them, and a test holds that.
+
 ### Fixed: small faults on Profile and Settings (2026-12-24)
 
 - **The pencil beside a long name is no longer cut off, each app in the list shows its own colour, and a name can't be edited again while it is still saving.** Mzizi's identity parts and icons are now 4.61.0.
