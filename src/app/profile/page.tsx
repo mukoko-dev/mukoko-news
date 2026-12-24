@@ -99,8 +99,8 @@ function ProfileContent() {
       {/* Name and picture come from identity.persons, falling back to the
           session claims until the record is populated. */}
       <ProfileIdentity
-        firstName={profile?.givenName ?? user.firstName}
-        lastName={profile?.familyName ?? user.lastName}
+        firstName={profile ? profile.givenName : user.firstName}
+        lastName={profile ? profile.familyName : user.lastName}
         email={user.email}
         pictureUrl={profile?.picture ?? user.profilePictureUrl}
       />
