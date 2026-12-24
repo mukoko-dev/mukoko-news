@@ -655,8 +655,11 @@
   flex-direction: column;
   gap: 0.5625rem;
   & > h3 {
+    font-family: inherit;
     font-size: var(--fs-body);
     font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: normal;
   }
 }
 [data-slot="address-form"] {
@@ -707,6 +710,42 @@
   & > svg {
     width: 1.0625rem;
     height: 1.0625rem;
+  }
+}
+
+/* The buttons beside the chips are the chips' size and shape, whatever the app's own button looks like. */
+[data-slot="interest-picker"],
+[data-slot="activity-picker"],
+[data-slot="profile-failed"] {
+  & :is(button, a):not([data-slot="profile-chip"]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4375rem;
+    height: auto;
+    min-height: 2.8125rem;
+    padding: 0.4375rem 0.875rem;
+    border: 1px solid var(--border-control);
+    border-radius: 9999px;
+    background-color: var(--background);
+    box-shadow: none;
+    color: var(--foreground);
+    font-family: inherit;
+    font-size: var(--fs-body);
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: normal;
+    text-decoration-line: none;
+    text-transform: none;
+    & > svg {
+      width: 1.0625rem;
+      height: 1.0625rem;
+    }
+    @media (hover: hover) {
+      &:hover {
+        background-color: var(--muted);
+      }
+    }
   }
 }
 
