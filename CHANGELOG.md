@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: home and work address on Profile (2026-12-25)
+
+- **Signed-in people can keep a home and a work address on their Profile**, once for every Mukoko app. Both are optional and only the person can see them. The rows appear when `SERVERS_API_PERSON_KEY` is set.
+
 ### Fixed: text sizes and the picture's colour on Profile and Settings (2026-12-24)
 
 - **Profile and Settings have their own text sizes, spacing and picture colour back.** The last update of Mzizi's stylesheet dropped the line that loaded this app's values for them. The two pages now load them, and a test holds that.

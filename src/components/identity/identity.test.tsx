@@ -27,6 +27,12 @@ const devices = vi.hoisted(() => ({
   signOutDeviceAction: vi.fn(),
 }));
 vi.mock("@/lib/actions/devices", () => devices);
+const addresses = vi.hoisted(() => ({
+  getMyAddressesAction: vi.fn(),
+  saveMyAddressAction: vi.fn(),
+  removeMyAddressAction: vi.fn(),
+}));
+vi.mock("@/lib/actions/addresses", () => addresses);
 
 import { AccountInterestsProvider } from "@/components/account-interests";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -79,6 +85,7 @@ const link = (name: string | RegExp) => screen.getByRole("link", { name });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  addresses.getMyAddressesAction.mockResolvedValue(null);
   localStorage.clear();
   window.matchMedia ??= vi.fn().mockReturnValue({
     matches: false,
@@ -155,6 +162,57 @@ describe("Profile", () => {
     fireEvent.click(screen.getByRole("button", { name: /^save/i }));
     expect(await screen.findByText("Rudo Moyo")).toBeInTheDocument();
     expect(updateProfileAction).toHaveBeenCalledWith({ name: "Rudo Moyo" });
+  });
+
+  it("shows the person's own addresses", async () => {
+    addresses.getMyAddressesAction.mockResolvedValue({
+      home: "Avondale, Harare",
+      work: "",
+      canSave: true,
+    });
+    profile("", { person });
+    expect(await screen.findByText("Avondale, Harare")).toBeTruthy();
+    expect(screen.getByText("Work address")).toBeTruthy();
+  });
+
+  it("saves an address through the form", async () => {
+    addresses.getMyAddressesAction.mockResolvedValue({
+      home: "",
+      work: "",
+      canSave: true,
+    });
+    addresses.saveMyAddressAction.mockResolvedValue({ ok: true });
+    profile("section=home", { person });
+    const field = await screen.findByRole("textbox", { name: "Home address" });
+    fireEvent.change(field, { target: { value: "Avondale, Harare" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(addresses.saveMyAddressAction).toHaveBeenCalledWith(
+        "home",
+        "Avondale, Harare",
+      ),
+    );
+  });
+
+  it("leaves them out for a child and when they can't be read", async () => {
+    addresses.getMyAddressesAction.mockResolvedValue({
+      home: "",
+      work: "",
+      canSave: false,
+    });
+    profile("", { person });
+    await waitFor(() =>
+      expect(addresses.getMyAddressesAction).toHaveBeenCalled(),
+    );
+    expect(screen.queryByText("Home address")).toBeNull();
+  });
+
+  it("asks a visitor to sign in, and reads nothing", () => {
+    profile("section=work");
+    expect(link(/Sign in.*Then you can add this/).getAttribute("href")).toBe(
+      signInHref("/profile?section=work"),
+    );
+    expect(addresses.getMyAddressesAction).not.toHaveBeenCalled();
   });
 
   it("asks a signed-out reader to sign in to keep interests and activities", async () => {
