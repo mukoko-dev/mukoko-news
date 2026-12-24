@@ -12,7 +12,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getCategories, getTrendingTags, getTrendingCategories } from '../mongodb/categories';
-import { getSources, getTrendingAuthors, getStats } from '../mongodb/sources';
+import { getSources, getSourceArticleCounts, getTrendingAuthors, getStats } from '../mongodb/sources';
 import { getTopCountriesByRecentVolume } from '../mongodb/coverage';
 import { getDb } from '../mongodb/client';
 import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
@@ -254,7 +254,7 @@ describe('getSources', () => {
     expect(source.publisher_tier).toBeUndefined();
   });
 
-  it('lists only active sources, busiest first', async () => {
+  it('lists only active sources, by name', async () => {
     // Retired duplicates are deactivated rather than deleted (so article ids
     // stay resolvable), which means the directory MUST filter on isActive or it
     // shows the same masthead twice.
@@ -265,7 +265,36 @@ describe('getSources', () => {
 
     const pipeline = feedSources.aggregateCalls[0].pipeline;
     expect(stage(pipeline, '$match')).toEqual({ $match: { isActive: true } });
-    expect(stage(pipeline, '$sort')).toEqual({ $sort: { articleCount: -1 } });
+    expect(stage(pipeline, '$sort')).toEqual({ $sort: { name: 1, _id: 1 } });
+  });
+});
+
+describe('getSourceArticleCounts', () => {
+  const facet = (buckets: Array<{ _id: string; count: number }>) =>
+    collectionStub({ aggregate: [[{ facet: { source: { buckets } } }]] });
+
+  it('counts published articles, not the stored counter', async () => {
+    const articles = facet([{ _id: 's1', count: 1612 }]);
+    useDb({ articles });
+
+    expect(await getSourceArticleCounts()).toEqual({ s1: 1612 });
+    const meta = stage<{ $searchMeta: { facet: { operator: unknown } } }>(
+      articles.aggregateCalls[0].pipeline,
+      '$searchMeta'
+    );
+    expect(meta?.$searchMeta.facet.operator).toEqual({
+      compound: { filter: [{ in: { path: 'status', value: ['approved', 'published'] } }] },
+    });
+  });
+
+  it('throws rather than answering with counts that are missing or cut short', async () => {
+    useDb({ articles: facet([]) });
+    await expect(getSourceArticleCounts()).rejects.toThrow('not complete');
+
+    useDb({
+      articles: facet(Array.from({ length: 1000 }, (_, i) => ({ _id: `s${i}`, count: 1 }))),
+    });
+    await expect(getSourceArticleCounts()).rejects.toThrow('not complete');
   });
 });
 

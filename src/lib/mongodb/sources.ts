@@ -12,7 +12,6 @@ interface MongoFeedSource {
   feedUrl: string
   countryCode: string
   isActive: boolean
-  articleCount: number
   lastFetchedAt?: Date
   consecutiveFailures?: number
   lastFetchStatus?: string
@@ -60,7 +59,6 @@ export async function getSources(): Promise<Array<{
    */
   site_url?: string
   country_id: string
-  article_count: number
   last_fetched_at?: string
   error_count?: number
   last_error?: string
@@ -98,7 +96,7 @@ export async function getSources(): Promise<Array<{
     .collection<MongoFeedSource>('feedSources')
     .aggregate<MongoFeedSourceWithOrg>([
       { $match: { isActive: true } },
-      { $sort: { articleCount: -1 } },
+      { $sort: { name: 1, _id: 1 } },
       {
         $lookup: {
           from: 'newsMediaOrganizations',
@@ -118,7 +116,6 @@ export async function getSources(): Promise<Array<{
     url: d.feedUrl,
     site_url: d.org?.url || undefined,
     country_id: d.countryCode,
-    article_count: d.articleCount,
     last_fetched_at: d.lastFetchedAt?.toISOString(),
     error_count: d.consecutiveFailures,
     last_error: d.lastFetchError || undefined,
@@ -138,6 +135,53 @@ export async function getSources(): Promise<Array<{
         ? d.countryCodeSource
         : undefined,
   }))
+}
+
+/** Atlas Search's ceiling for one string facet. */
+const SOURCE_COUNT_BUCKETS = 1000
+
+/**
+ * Published articles per source, counted from the articles themselves.
+ *
+ * Not `feedSources.articleCount`: that counter grows on every fetch, not with
+ * every article. On 2026-12-24 it summed to 57 million across the active
+ * sources against 840 thousand stored articles.
+ *
+ * Throws when the counts cannot be read, so a cache never stores the failure and
+ * a caller never shows it as zero. A source missing from the result has no
+ * published articles.
+ */
+export async function getSourceArticleCounts(): Promise<Record<string, number>> {
+  const db = await getDb()
+  const [meta] = await db
+    .collection('articles')
+    .aggregate<{ facet?: { source?: { buckets?: Array<{ _id: unknown; count: unknown }> } } }>(
+      [
+        {
+          $searchMeta: {
+            index: 'articles_insights',
+            facet: {
+              operator: {
+                compound: { filter: [{ in: { path: 'status', value: ['approved', 'published'] } }] },
+              },
+              facets: {
+                source: { type: 'string', path: 'feedSourceId', numBuckets: SOURCE_COUNT_BUCKETS },
+              },
+            },
+          },
+        },
+      ],
+      { maxTimeMS: QUERY_MAX_TIME_MS }
+    )
+    .toArray()
+
+  const buckets = meta?.facet?.source?.buckets ?? []
+  // A missing search index answers with nothing instead of an error, and at the
+  // ceiling the sources left out would read as having no articles.
+  if (!buckets.length || buckets.length >= SOURCE_COUNT_BUCKETS) {
+    throw new Error(`article counts by source are not complete (${buckets.length} buckets)`)
+  }
+  return Object.fromEntries(buckets.map((b) => [String(b._id), Number(b.count)]))
 }
 
 const TRENDING_AUTHOR_WINDOW_DAYS = 30

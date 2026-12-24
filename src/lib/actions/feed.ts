@@ -17,7 +17,7 @@ import { getDb } from '@/lib/mongodb/client'
 import { resolveEngagementSubject, claimSessionEngagement } from '@/lib/engagement'
 import { getArticles, getArticleById, getRelatedArticles, getNewsByteArticles, searchArticles, SearchBusyError, getSavedArticles, getTopicTimeline } from '@/lib/mongodb/articles'
 import { getCategories, getTrendingCategories } from '@/lib/mongodb/categories'
-import { getSources, getSourceAuthors, getStats, getTrendingAuthors } from '@/lib/mongodb/sources'
+import { getSources, getSourceArticleCounts, getSourceAuthors, getStats, getTrendingAuthors } from '@/lib/mongodb/sources'
 import { getTopCountriesByRecentVolume } from '@/lib/mongodb/coverage'
 import { viaGateway } from '@/lib/nyuchi-api/client'
 import { fetchWindowCountries } from '@/lib/nyuchi-api/news-analytics'
@@ -311,8 +311,27 @@ export async function getTrendingCategoriesAction(limit = 8) {
   )
 }
 
-export async function getSourcesAction() {
-  return safeRead('sources', () => getSources(), [])
+const cachedSourceArticleCounts = unstable_cache(
+  () => getSourceArticleCounts(),
+  ['source-article-counts'],
+  { revalidate: 900, tags: ['sources'] }
+)
+
+type ListedSource = Awaited<ReturnType<typeof getSources>>[number] & {
+  /** Published articles from this source. Absent when they could not be counted. */
+  article_count?: number
+}
+
+/** Active sources, most published articles first; by name when the counts are missing. */
+export async function getSourcesAction(): Promise<ListedSource[]> {
+  const [sources, counts] = await Promise.all([
+    safeRead('sources', () => getSources(), []),
+    safeRead('sourceArticleCounts', () => cachedSourceArticleCounts(), null),
+  ])
+  if (!counts) return sources
+  return sources
+    .map((s) => ({ ...s, article_count: counts[s.id] ?? 0 }))
+    .sort((a, b) => b.article_count - a.article_count)
 }
 
 /**

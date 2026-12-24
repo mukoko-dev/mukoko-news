@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — article counts on the source directory (2026-12-24, refs #240)
+
+- **Sources and Discover show how many articles each source really has.** They showed a stored counter that grows every time a feed is read: 57 million in total for about 840,000 articles, and 90,250 for NewsDay, which has 1,612. The number is now counted from the published articles and kept for 15 minutes. If it cannot be counted, the pages leave it out instead of showing zero.
+
 ### Fixed — top stories missing from the front page (2026-12-23, refs #325)
 
 - **A country's top stories open that country's articles, not everyone's.** The rail ranks the newest 200 articles from the chosen countries, and found them by opening every article newest first and testing its publisher. For Zimbabwe, the default, that was 8,345 whole articles to keep 200, and four or five times an hour it passed the 15 s limit and the rail came back empty. The 200 are now picked from an index that lists each publisher's articles by date (`section_feedSource_status_moderation_datePublished`, already on `articles`): 230 keys and no articles for 50 publishers. Only the 200 are opened. The 0.8% of articles whose feed sets a section of its own are no longer candidates for this rail.
