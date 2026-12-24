@@ -7,6 +7,7 @@ import { useLegal } from "@/contexts/legal-context";
 import { getCategoryEmoji } from "@/lib/constants";
 import { STATIC_COUNTRIES, type CountryOption } from "@/lib/countries";
 import { type Category } from "@/lib/api";
+import { STATIC_INTERESTS } from "@/lib/interests";
 import { getCategoriesAction, getTopCountriesAction, getCountriesAction } from "@/lib/actions/feed";
 
 // Number of quick-pick items to show
@@ -99,7 +100,13 @@ export function OnboardingModal() {
           .map((code) => countries.find((c) => c.code === code))
           .filter((c): c is CountryOption => !!c)
       : countries.slice(0, QUICK_COUNTRIES_COUNT);
-  const quickCategories = categories.slice(0, QUICK_CATEGORIES_COUNT);
+  // The busiest categories first; the start of the interest list when that read
+  // fails, so the step is never a heading with nothing under it.
+  const quickCategories: Category[] = (
+    categories.length > 0
+      ? categories
+      : STATIC_INTERESTS.map((i) => ({ id: i.slug, slug: i.slug, name: i.name }))
+  ).slice(0, QUICK_CATEGORIES_COUNT);
 
   return (
     <div

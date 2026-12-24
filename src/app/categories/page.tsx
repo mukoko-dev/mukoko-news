@@ -1,11 +1,9 @@
-"use client";
-
-import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Loader2, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { type Category } from "@/lib/api";
 import { getCategoriesAction } from "@/lib/actions/feed";
 import { categoryTone } from "@/lib/category-tone";
+import { STATIC_INTERESTS } from "@/lib/interests";
 
 /**
  * Emoji only. The colour comes from `categoryTone`, which is shared with every
@@ -28,32 +26,20 @@ const categoryEmoji: Record<string, string> = {
   science: "\u{1F52C}",
 };
 
-export default function CategoriesPage() {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+export const revalidate = 3600;
 
-  useEffect(() => {
-    loadCategories();
-  }, []);
-
-  const loadCategories = async () => {
-    try {
-      const cats = await getCategoriesAction();
-      setCategories(cats);
-    } catch (error) {
-      console.error("Failed to load categories:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-[calc(100vh-200px)] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-primary animate-spin" />
-      </div>
-    );
-  }
+/**
+ * Rendered on the server. It was a client page that asked for its list with a
+ * Server Action after loading, a POST that a bot check in front of the site can
+ * refuse; the reader then saw "No categories found" on a site full of them.
+ * When the read itself fails, the interests stand in, without article counts.
+ */
+export default async function CategoriesPage() {
+  const found = await getCategoriesAction();
+  const categories: Category[] =
+    found.length > 0
+      ? found
+      : STATIC_INTERESTS.map((i) => ({ id: i.slug, slug: i.slug, name: i.name }));
 
   return (
     <div className="mx-auto w-full max-w-[var(--width-wide)] px-[var(--page-gutter)] sm:px-[var(--page-gutter-sm)] py-[var(--page-block)]">
@@ -107,17 +93,6 @@ export default function CategoriesPage() {
           );
         })}
       </div>
-
-      {/* Empty State */}
-      {categories.length === 0 && (
-        <div className="text-center py-20">
-          <p className="text-6xl mb-4">📂</p>
-          <h2 className="font-serif text-xl font-bold mb-2">No categories found</h2>
-          <p className="text-text-secondary">
-            Check back later for organized news topics.
-          </p>
-        </div>
-      )}
     </div>
   );
 }

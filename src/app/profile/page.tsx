@@ -106,7 +106,7 @@ function ProfileContent() {
       />
 
       {/* The settings that were missing entirely: countries + interests. */}
-      <ProfilePreferences signedIn initialInterests={profile?.interests} />
+      <ProfilePreferences signedIn />
 
       {/* Staff entry point to /admin. Nothing in the app linked there before, so
           the console was reachable only by typing the URL. Renders nothing for
