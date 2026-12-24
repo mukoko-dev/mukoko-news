@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: one interest is saved at a time, the same as in every Mukoko app (2026-12-24)
+
+- **Two open apps no longer undo each other.** Each press adds or removes one interest. The whole list used to be written back, which could bring back an interest removed in Mukoko Events a moment before.
+- **An interest shows as chosen only once it is saved.** When it was not saved, or the account could not be read, the page says so and offers to try again.
+- **Interests picked before signing in are added to the account once, at sign-in.** Topics picked on the first visit are saved to the account too.
+- **Ready for the Activities tab.** `useSharedInterests` and `useSharedActivities` hold what the profile's two tabs need. The Activities tab itself is not on screen yet.
+
 ### Fixed — a name changed in another Mukoko app shows here too (2026-12-24, refs mukoko-events#282)
 
 - **The profile page and the header show the same name as every other Mukoko app.** A name changed in Mukoko Events left the old first and last name here. Where the whole name and its two parts disagree, the whole name now wins, because it is the one every app saves. No saved record is changed.

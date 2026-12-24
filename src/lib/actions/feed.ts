@@ -33,7 +33,6 @@ import {
   searchQuerySchema,
   boundedTextSchema,
 } from '@/lib/safety'
-import { STATIC_INTERESTS, type Interest } from '@/lib/interests'
 import type { Article } from '@/lib/api'
 import type { SourceAuthor } from '@/lib/mongodb/sources'
 
@@ -337,22 +336,6 @@ const cachedTrendingCategories = unstable_cache(
 
 export async function getCategoriesAction() {
   return safeRead('categories', () => cachedCategories(), [])
-}
-
-/**
- * Every interest a reader can pick, from the Servers API; this app's own copy of
- * the list when the API is not configured or does not answer. Never empty.
- */
-export async function getInterestsAction(): Promise<Interest[]> {
-  return viaGateway(
-    'interests',
-    async () => {
-      const { data } = await gatewayGet<Interest[]>('/v1/news/categories', {}, { revalidate: 3600 })
-      return Array.isArray(data) && data.length > 0 ? data : STATIC_INTERESTS
-    },
-    async () => STATIC_INTERESTS,
-    () => STATIC_INTERESTS
-  )
 }
 
 export async function getTrendingCategoriesAction(limit = 8) {

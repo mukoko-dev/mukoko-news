@@ -23,6 +23,12 @@ const mockCategories = vi.fn();
 const mockCountries = vi.fn();
 const mockCountryList = vi.fn();
 
+// The picker reads who is signed in through AuthKit, which this suite does not need.
+vi.mock('@workos-inc/authkit-nextjs/components', () => ({
+  useAuth: () => ({ user: null, loading: false }),
+}));
+vi.mock('@/lib/actions/picks', () => ({ getMyPicksAction: vi.fn(), setMyPickAction: vi.fn() }));
+
 vi.mock('@/lib/actions/feed', () => ({
   getCategoriesAction: () => mockCategories(),
   getTopCountriesAction: (limit: number) => mockCountries(limit),

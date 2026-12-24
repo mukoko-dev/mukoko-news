@@ -12,6 +12,12 @@ import { PreferencesProvider } from '@/contexts/preferences-context';
 // the terms screen is up, so the suite supplies an accepted legal context.
 import { LegalProvider } from '@/contexts/legal-context';
 
+// The picker reads who is signed in through AuthKit, which this suite does not need.
+vi.mock('@workos-inc/authkit-nextjs/components', () => ({
+  useAuth: () => ({ user: null, loading: false }),
+}));
+vi.mock('@/lib/actions/picks', () => ({ getMyPicksAction: vi.fn(), setMyPickAction: vi.fn() }));
+
 // Mock the entire api module
 vi.mock('@/lib/api', () => ({
   api: {

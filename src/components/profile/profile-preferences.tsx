@@ -3,15 +3,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Globe2, Star, Tag } from 'lucide-react';
 import { MultiSelect, SelectedBadge, type MultiSelectOption } from '@/components/ui/multi-select';
-import { updateInterestsAction } from '@/lib/actions/profile';
 import { usePreferences } from '@/contexts/preferences-context';
 import { getCategoryEmoji } from '@/lib/constants';
 import { STATIC_COUNTRIES, type CountryOption } from '@/lib/countries';
-import { getCountriesAction, getInterestsAction } from '@/lib/actions/feed';
-import { STATIC_INTERESTS, type Interest } from '@/lib/interests';
-import { useAccountInterestsStatus } from '@/components/account-interests';
-
-const DEVICE_ONLY = 'Saved on this device only. We could not reach your account.';
+import { getCountriesAction } from '@/lib/actions/feed';
+import { useSharedInterests } from '@/lib/use-shared-interests';
 
 /**
  * Feed preferences on /profile.
@@ -23,11 +19,9 @@ const DEVICE_ONLY = 'Saved on this device only. We could not reach your account.
  * data was there, the surface was not.
  *
  * Interests persist to `identity.persons.interests` for a signed-in user, so
- * they follow the account across devices and across the other Mukoko apps, and
- * are mirrored into the local context so the feed reacts immediately
- * (`AccountInterestsProvider` brings the saved ones onto the device). For a
- * signed-out reader they stay in localStorage, which is the only place they can
- * live without an account.
+ * they follow the account across devices and across the other Mukoko apps. For a
+ * signed-out reader they stay on the device and join the account at sign-in
+ * (`useSharedInterests`).
  *
  * Countries remain local-only: the person record has no country field, and
  * inventing one in another domain's schema is the exact failure mode this
@@ -41,15 +35,8 @@ export function ProfilePreferences({ signedIn = false }: { signedIn?: boolean })
     primaryCountry,
     toggleCountry,
     setPrimaryCountry,
-    selectedCategories,
-    toggleCategory,
   } = usePreferences();
-
-  const account = useAccountInterestsStatus();
-
-  // Every interest, not only the ones in the news this month. This app's own
-  // copy stands in until the read answers, so the picker is never empty.
-  const [interests, setInterests] = useState<Interest[]>(STATIC_INTERESTS);
+  const { interests, selected, onToggle, loading, failed, onRetry } = useSharedInterests();
 
   // The country list comes from `places`, the domain that owns geography — not
   // from this app's hand-maintained constant, which nothing kept in sync with
@@ -64,11 +51,6 @@ export function ProfilePreferences({ signedIn = false }: { signedIn?: boolean })
         if (active) setCountries(rows);
       })
       .catch((error) => console.error('Failed to load countries:', error));
-    getInterestsAction()
-      .then((rows) => {
-        if (active && rows.length > 0) setInterests(rows);
-      })
-      .catch((error) => console.error('Failed to load interests:', error));
     return () => {
       active = false;
     };
@@ -83,41 +65,25 @@ export function ProfilePreferences({ signedIn = false }: { signedIn?: boolean })
   const interestOptions = useMemo<MultiSelectOption[]>(
     () =>
       interests.map((i) => ({
-        value: i.slug,
-        label: i.name,
-        icon: getCategoryEmoji(i.slug),
+        value: i.id,
+        label: i.label,
+        icon: getCategoryEmoji(i.id),
       })),
     [interests]
   );
   const [savingInterests, setSavingInterests] = useState(false);
   const [interestError, setInterestError] = useState<string | null>(null);
 
-  /**
-   * Toggle locally first so the chip responds immediately, then persist the
-   * resulting set for a signed-in user. The context is the source for what the
-   * feed renders; the account record is what survives the device.
-   */
-  async function onToggleCategory(id: string) {
-    const next = selectedCategories.includes(id)
-      ? selectedCategories.filter((c) => c !== id)
-      : [...selectedCategories, id];
-    toggleCategory(id);
-    if (account === 'signed-out') return;
-    if (account !== 'ready') {
-      setInterestError(DEVICE_ONLY);
-      return;
-    }
-
+  async function onToggleInterest(id: string) {
     setSavingInterests(true);
     setInterestError(null);
-    // A request that never reaches the server rejects rather than answering.
-    const saved = await updateInterestsAction(next).then(
-      (result) => result.ok,
-      () => false
-    );
-    setSavingInterests(false);
-    // Say so rather than leaving a chip that looks saved but is not.
-    if (!saved) setInterestError(DEVICE_ONLY);
+    try {
+      await onToggle(id, !selected.includes(id));
+    } catch {
+      setInterestError('That change was not saved. Try again.');
+    } finally {
+      setSavingInterests(false);
+    }
   }
 
   return (
@@ -190,6 +156,14 @@ export function ProfilePreferences({ signedIn = false }: { signedIn?: boolean })
             {interestError}
           </p>
         )}
+        {failed && (
+          <p role="alert" className="text-xs text-warning mb-3">
+            Your interests did not load.{' '}
+            <button type="button" className="underline" onClick={onRetry}>
+              Try again
+            </button>
+          </p>
+        )}
         {savingInterests && (
           <p role="status" className="text-xs text-text-tertiary mb-3">
             Saving…
@@ -197,12 +171,12 @@ export function ProfilePreferences({ signedIn = false }: { signedIn?: boolean })
         )}
         <MultiSelect
           options={interestOptions}
-          selected={selectedCategories}
-          onToggle={onToggleCategory}
+          selected={selected}
+          onToggle={onToggleInterest}
           triggerLabel="Add an interest"
           searchPlaceholder="Search interests"
           emptyText="No interest matches that."
-          disabled={savingInterests || account === 'loading'}
+          disabled={savingInterests || loading || failed}
         />
       </div>
     </div>
