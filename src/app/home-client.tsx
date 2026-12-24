@@ -483,10 +483,11 @@ export default function HomeClient({ initialFeed = null, initialCategories = nul
         style={{ top: headerOffset }}
       >
         <div className="flex gap-2 overflow-x-auto scrollbar-hide" style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}>
-          <CategoryChip label="Top Stories" active icon={<TrendingUp className="w-3.5 h-3.5" />} onClick={() => document.getElementById('top-stories')?.scrollIntoView({ behavior: 'smooth' })} />
+          {/* In the order the sections come in. */}
           {selectedCategories.length > 0 && (
-            <CategoryChip label="Your News" icon={<Newspaper className="w-3.5 h-3.5" />} onClick={() => document.getElementById('your-news')?.scrollIntoView({ behavior: 'smooth' })} />
+            <CategoryChip label="Your News" active icon={<Newspaper className="w-3.5 h-3.5" />} onClick={() => document.getElementById('your-news')?.scrollIntoView({ behavior: 'smooth' })} />
           )}
+          <CategoryChip label="Top Stories" active={selectedCategories.length === 0} icon={<TrendingUp className="w-3.5 h-3.5" />} onClick={() => document.getElementById('top-stories')?.scrollIntoView({ behavior: 'smooth' })} />
           {allCategories.map((category) => {
             // Scroll to the on-page section if this category is present in the feed;
             // otherwise open the full category view in Discover.

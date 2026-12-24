@@ -121,7 +121,8 @@ export function ProfilePreferences({ signedIn = false }: { signedIn?: boolean })
   }
 
   return (
-    <div className="bg-surface border border-outline rounded-2xl overflow-hidden mb-6">
+    // Not `overflow-hidden`: the open lists hang below the card, and were cut to one row.
+    <div className="bg-surface border border-outline rounded-2xl mb-6">
       <h2 className="px-4 py-3 text-xs font-bold uppercase tracking-wider text-text-tertiary border-b border-elevated">
         Your feed
       </h2>
