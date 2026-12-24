@@ -1,3 +1,4 @@
+import "@/app/mzizi-profile-tokens.css";
 import "@/app/mzizi-profile.css";
 import type { Metadata } from "next";
 import { PageContainer } from "@/components/layout/page-container";
