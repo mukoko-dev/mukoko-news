@@ -353,6 +353,8 @@
   --color-primary: var(--primary);
   --color-secondary: var(--secondary);
   --color-on-primary: var(--on-primary);
+  /* The name Mzizi components use for the same colour. */
+  --color-primary-foreground: var(--on-primary);
   --color-on-secondary: var(--on-secondary);
   --color-success: var(--success);
   --color-on-success: var(--on-success);

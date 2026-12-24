@@ -239,7 +239,7 @@ export function NavSidebar() {
         </nav>
 
         {/* No theme control here on purpose. It lives in the footer and on
-            /profile → Appearance; a third copy would also make `ThemeProvider`
+            /settings; a third copy would also make `ThemeProvider`
             a hard requirement of the HEADER, since this panel is mounted (and
             closed) on every route. */}
         <div className="border-t border-border px-4 py-3">

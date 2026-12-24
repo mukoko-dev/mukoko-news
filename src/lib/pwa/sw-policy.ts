@@ -14,9 +14,11 @@ export const ASSETS_IMAGE_ORIGIN = 'https://assets.mukoko.com';
 /**
  * Path prefixes the service worker must NEVER handle: authenticated or
  * mutating surfaces (engagement APIs, WorkOS auth flows, the admin app,
- * sign-in, and the gateway MCP path). Matches `/api`, `/api/...`, etc.
+ * sign-in, and the gateway MCP path), and Profile and Settings, whose HTML
+ * holds the name and email: no copy may stay behind after sign-out.
+ * Matches `/api`, `/api/...`, etc.
  */
-const EXCLUDED_PATHS = /^\/(api|auth|admin|sign-in|mcp)(\/|$)/;
+const EXCLUDED_PATHS = /^\/(api|auth|admin|sign-in|profile|settings|mcp)(\/|$)/;
 
 export type SwRequestKind =
   | 'static-asset' // /_next/static/* — immutable hashed chunks, cache-first

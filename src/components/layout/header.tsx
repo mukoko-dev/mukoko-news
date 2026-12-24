@@ -27,6 +27,7 @@ const pageTitles: Record<string, string> = {
   "/search": "Search",
   "/saved": "Saved Articles",
   "/profile": "Profile",
+  "/settings": "Settings",
   "/about": "About",
   "/help": "Help Center",
   "/terms": "Terms of Service",

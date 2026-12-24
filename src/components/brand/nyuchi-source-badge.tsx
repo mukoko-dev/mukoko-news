@@ -4,7 +4,7 @@
 import { useNyuchiHarness } from "@/lib/harness";
 
 import * as React from "react";
-import { Newspaper, CheckCircle, AlertCircle, HelpCircle, type BrandIcon } from "@/lib/icons";
+import { Newspaper, CheckCircle, AlertCircle, HelpCircle, type LucideIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
 /* ═══════════════════════════════════════════════════════════════
@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 type SourceCredibility = "verified" | "community" | "unverified" | "disputed";
 
-const credibilityConfig: Record<SourceCredibility, { color: string; icon: BrandIcon; label: string }> = {
+const credibilityConfig: Record<SourceCredibility, { color: string; icon: LucideIcon; label: string }> = {
   verified: { color: "var(--status-success)", icon: CheckCircle, label: "Verified Source" },
   community: { color: "var(--color-terracotta)", icon: CheckCircle, label: "Community Source" },
   unverified: { color: "var(--status-neutral)", icon: HelpCircle, label: "Unverified Source" },

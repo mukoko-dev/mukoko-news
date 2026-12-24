@@ -72,19 +72,26 @@ export async function getMyProfileAction(): Promise<MyProfile | null> {
  * session, so this cannot be pointed at another account by a crafted request.
  */
 export async function updateProfileAction(input: {
-  firstName: string
-  lastName: string
+  name: string;
 }): Promise<ProfileResult> {
   const { user } = await withAuth()
   if (!user) return { ok: false, error: 'Sign in required' }
 
-  const first = nameSchema.safeParse(input?.firstName ?? '')
-  const last = nameSchema.safeParse(input?.lastName ?? '')
+  // One name on screen; the record and WorkOS keep it in two parts, split the
+  // same way in every Mukoko app.
+  const [given = "", ...rest] = String(input?.name ?? "")
+    .trim()
+    .split(/\s+/);
+  const first = nameSchema.safeParse(given);
+  const last = nameSchema.safeParse(rest.join(" "));
   if (!first.success || !last.success) {
-    return { ok: false, error: 'Names must be 60 characters or fewer.' }
+    return {
+      ok: false,
+      error: "A first or family name can have 60 letters at most.",
+    };
   }
   if (!first.data && !last.data) {
-    return { ok: false, error: 'Enter at least a first or last name.' }
+    return { ok: false, error: "Enter your name." };
   }
 
   // `name` is the joined display form the gateway's webhook also computes;
@@ -98,9 +105,10 @@ export async function updateProfileAction(input: {
     return { ok: false, error: 'Could not save your profile. Please try again.' }
   }
 
-  await mirrorNameToWorkOS(user.id, first.data, last.data)
-  revalidatePath('/profile')
-  return { ok: true }
+  await mirrorNameToWorkOS(user.id, first.data, last.data);
+  revalidatePath("/profile");
+  revalidatePath("/settings");
+  return { ok: true };
 }
 
 /**

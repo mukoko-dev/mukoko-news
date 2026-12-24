@@ -31,13 +31,15 @@ describe('classifyRequest', () => {
 
     it('ignores /api/*, /auth/*, /admin*, /sign-in, and /mcp', () => {
       for (const path of [
-        '/api/articles/1/like',
-        '/api/health',
-        '/auth/callback',
-        '/admin',
-        '/admin/sources',
-        '/sign-in',
-        '/mcp',
+        "/api/articles/1/like",
+        "/api/health",
+        "/auth/callback",
+        "/admin",
+        "/admin/sources",
+        "/sign-in",
+        "/profile",
+        "/settings",
+        "/mcp",
       ]) {
         expect(classify(`${ORIGIN}${path}`, { mode: 'navigate' })).toBeNull();
       }
