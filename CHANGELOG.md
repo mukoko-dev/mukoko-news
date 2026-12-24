@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The profile page and the header show the same name as every other Mukoko app.** A name changed in Mukoko Events left the old first and last name here. Where the whole name and its two parts disagree, the whole name now wins, because it is the one every app saves. No saved record is changed.
 - **A name saved here is no longer replaced by an older one from the sign-in service.** The save now records when the name was changed, which the platform's sync reads to tell which copy is newer.
 
+### Changed: interests picked in any Mukoko app work here (2026-12-24)
+
+- **All 40 interests can be picked, by their real names.** The picker offered only the 24 with articles in the last month, so an interest picked in Mukoko Events could be saved on a reader's account and missing here. It now shows straight away and no longer says "Interests are unavailable right now".
+- **The list opens in full.** The card around it cut the open list to its first row on a phone.
+- **Interests saved on the account are used from the first page.** They reached the feed only after the reader opened their profile on that device. The account's list now replaces the device's, so an interest removed on one phone does not come back from another, and nothing is saved over an account that could not be read.
+- **Your News comes first.** For a reader who picked interests, matching stories are now above Top Stories. Nothing moves for anyone else.
+- **The Categories page is built on the server.** Its list was asked for after the page loaded, which the bot check in front of the site can refuse, leaving "No categories found".
+
 ### Added — readers can suggest a news source (#352, 2026-12-24)
 
 - **`/sources/suggest` asks for a name, a website and a country.** Any signed-in reader can send one, from a button on the Sources page. The gateway queues it (`POST /api/user/source-suggestions`), and says so when we already carry the source or have turned it down.

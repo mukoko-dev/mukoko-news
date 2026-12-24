@@ -6,6 +6,7 @@
 import { getDb, QUERY_MAX_TIME_MS } from './client'
 import { clampInt, MAX_LIMIT } from '@/lib/safety'
 import type { Category } from '@/lib/api'
+import { interestName } from '@/lib/interests'
 
 interface MongoTag {
   _id: string
@@ -77,10 +78,13 @@ function derivedCategoryPipeline(limit: number) {
   ]
 }
 
-/** Title-case a category slug for display: "international" → "International",
+/** A category's display name: the interest's own name, or for a slug that is not
+ *  one of them, the slug in title case: "international" → "International",
  *  "arts-culture" → "Arts Culture". Used when a category comes from the AI
  *  classification (a bare slug) rather than a curated `categories` doc with a name. */
 function slugToName(slug: string): string {
+  const known = interestName(slug)
+  if (known) return known
   return slug
     .split(/[-_\s]+/)
     .filter(Boolean)

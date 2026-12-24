@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, useEffect, ReactNode } from "react";
 import { COUNTRIES, DEFAULT_FEED_COUNTRIES } from "@/lib/constants";
 
 // Re-export for backwards compatibility
@@ -16,6 +16,8 @@ interface PreferencesContextType {
   // Categories
   selectedCategories: string[];
   toggleCategory: (id: string) => void;
+  /** Replace the picks with the ones saved on the reader's account. */
+  replaceCategories: (ids: string[]) => void;
 
   // Onboarding
   hasCompletedOnboarding: boolean;
@@ -165,6 +167,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     );
   };
 
+  // Stable, because the account sync calls it from an effect.
+  const replaceCategories = useCallback((ids: string[]) => {
+    setSelectedCategories([...new Set(ids)]);
+  }, []);
+
   const completeOnboarding = () => {
     setHasCompletedOnboarding(true);
     setShowOnboarding(false);
@@ -200,6 +207,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         setPrimaryCountry,
         selectedCategories,
         toggleCategory,
+        replaceCategories,
         hasCompletedOnboarding,
         completeOnboarding,
         showOnboarding,

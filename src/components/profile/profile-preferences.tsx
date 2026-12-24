@@ -1,14 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Globe2, Loader2, Star, Tag } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Globe2, Star, Tag } from 'lucide-react';
 import { MultiSelect, SelectedBadge, type MultiSelectOption } from '@/components/ui/multi-select';
 import { updateInterestsAction } from '@/lib/actions/profile';
 import { usePreferences } from '@/contexts/preferences-context';
 import { getCategoryEmoji } from '@/lib/constants';
 import { STATIC_COUNTRIES, type CountryOption } from '@/lib/countries';
-import { getCategoriesAction, getCountriesAction } from '@/lib/actions/feed';
-import type { Category } from '@/lib/api';
+import { getCountriesAction, getInterestsAction } from '@/lib/actions/feed';
+import { STATIC_INTERESTS, type Interest } from '@/lib/interests';
+import { useAccountInterestsStatus } from '@/components/account-interests';
+
+const DEVICE_ONLY = 'Saved on this device only. We could not reach your account.';
 
 /**
  * Feed preferences on /profile.
@@ -21,7 +24,8 @@ import type { Category } from '@/lib/api';
  *
  * Interests persist to `identity.persons.interests` for a signed-in user, so
  * they follow the account across devices and across the other Mukoko apps, and
- * are mirrored into the local context so the feed reacts immediately. For a
+ * are mirrored into the local context so the feed reacts immediately
+ * (`AccountInterestsProvider` brings the saved ones onto the device). For a
  * signed-out reader they stay in localStorage, which is the only place they can
  * live without an account.
  *
@@ -31,13 +35,7 @@ import type { Category } from '@/lib/api';
  * would accept it silently). Where a feed-country preference should live is a
  * schema decision, not one to make from a settings form.
  */
-export function ProfilePreferences({
-  signedIn = false,
-  initialInterests,
-}: {
-  signedIn?: boolean;
-  initialInterests?: string[];
-}) {
+export function ProfilePreferences({ signedIn = false }: { signedIn?: boolean }) {
   const {
     selectedCountries,
     primaryCountry,
@@ -47,7 +45,11 @@ export function ProfilePreferences({
     toggleCategory,
   } = usePreferences();
 
-  const [categories, setCategories] = useState<Category[]>([]);
+  const account = useAccountInterestsStatus();
+
+  // Every interest, not only the ones in the news this month. This app's own
+  // copy stands in until the read answers, so the picker is never empty.
+  const [interests, setInterests] = useState<Interest[]>(STATIC_INTERESTS);
 
   // The country list comes from `places`, the domain that owns geography — not
   // from this app's hand-maintained constant, which nothing kept in sync with
@@ -62,6 +64,11 @@ export function ProfilePreferences({
         if (active) setCountries(rows);
       })
       .catch((error) => console.error('Failed to load countries:', error));
+    getInterestsAction()
+      .then((rows) => {
+        if (active && rows.length > 0) setInterests(rows);
+      })
+      .catch((error) => console.error('Failed to load interests:', error));
     return () => {
       active = false;
     };
@@ -75,27 +82,15 @@ export function ProfilePreferences({
   );
   const interestOptions = useMemo<MultiSelectOption[]>(
     () =>
-      categories.map((c) => ({
-        value: c.id,
-        label: c.name,
-        icon: getCategoryEmoji(c.slug ?? c.id),
+      interests.map((i) => ({
+        value: i.slug,
+        label: i.name,
+        icon: getCategoryEmoji(i.slug),
       })),
-    [categories]
+    [interests]
   );
-  const [loading, setLoading] = useState(true);
   const [savingInterests, setSavingInterests] = useState(false);
   const [interestError, setInterestError] = useState<string | null>(null);
-
-  // Seed the local context from the account record on first load so a user who
-  // set interests on another device sees them here rather than an empty set.
-  const seeded = useRef(false);
-  useEffect(() => {
-    if (seeded.current || !signedIn || !initialInterests) return;
-    seeded.current = true;
-    for (const slug of initialInterests) {
-      if (!selectedCategories.includes(slug)) toggleCategory(slug);
-    }
-  }, [signedIn, initialInterests, selectedCategories, toggleCategory]);
 
   /**
    * Toggle locally first so the chip responds immediately, then persist the
@@ -107,39 +102,27 @@ export function ProfilePreferences({
       ? selectedCategories.filter((c) => c !== id)
       : [...selectedCategories, id];
     toggleCategory(id);
-    if (!signedIn) return;
+    if (account === 'signed-out') return;
+    if (account !== 'ready') {
+      setInterestError(DEVICE_ONLY);
+      return;
+    }
 
     setSavingInterests(true);
     setInterestError(null);
-    const result = await updateInterestsAction(next);
+    // A request that never reaches the server rejects rather than answering.
+    const saved = await updateInterestsAction(next).then(
+      (result) => result.ok,
+      () => false
+    );
     setSavingInterests(false);
-    if (!result.ok) {
-      // Say so rather than leaving a chip that looks saved but is not.
-      setInterestError('Saved on this device only — could not reach your account.');
-    }
+    // Say so rather than leaving a chip that looks saved but is not.
+    if (!saved) setInterestError(DEVICE_ONLY);
   }
 
-  useEffect(() => {
-    let active = true;
-    getCategoriesAction()
-      .then((rows) => {
-        if (active) setCategories(rows);
-      })
-      .catch((error) => {
-        // A failed category load must not blank the whole settings page — the
-        // country picker below is independent and still usable.
-        console.error('Failed to load categories:', error);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   return (
-    <div className="bg-surface border border-outline rounded-2xl overflow-hidden mb-6">
+    // Not `overflow-hidden`: the open lists hang below the card, and were cut to one row.
+    <div className="bg-surface border border-outline rounded-2xl mb-6">
       <h2 className="px-4 py-3 text-xs font-bold uppercase tracking-wider text-text-tertiary border-b border-elevated">
         Your feed
       </h2>
@@ -212,24 +195,15 @@ export function ProfilePreferences({
             Saving…
           </p>
         )}
-        {loading ? (
-          <div className="flex items-center gap-2 text-text-tertiary text-sm py-2">
-            <Loader2 className="w-4 h-4 animate-spin" aria-label="Loading interests" />
-            Loading interests…
-          </div>
-        ) : categories.length === 0 ? (
-          <p className="text-sm text-text-tertiary py-2">Interests are unavailable right now.</p>
-        ) : (
-          <MultiSelect
-            options={interestOptions}
-            selected={selectedCategories}
-            onToggle={onToggleCategory}
-            triggerLabel="Add an interest"
-            searchPlaceholder="Search interests"
-            emptyText="No interest matches that."
-            disabled={savingInterests}
-          />
-        )}
+        <MultiSelect
+          options={interestOptions}
+          selected={selectedCategories}
+          onToggle={onToggleCategory}
+          triggerLabel="Add an interest"
+          searchPlaceholder="Search interests"
+          emptyText="No interest matches that."
+          disabled={savingInterests || account === 'loading'}
+        />
       </div>
     </div>
   );
