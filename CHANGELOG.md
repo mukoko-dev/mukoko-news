@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added — readers can suggest a news source (2026-12-24)
+### Added — readers can suggest a news source (#352, 2026-12-24)
 
 - **`/sources/suggest` asks for a name, a website and a country.** Any signed-in reader can send one, from a button on the Sources page. The gateway queues it (`POST /api/user/source-suggestions`), and says so when we already carry the source or have turned it down.
 - **Staff decide on `/admin/sources`.** Suggestions are listed most asked-for first. Approving finds the outlet's feed and starts collecting it; rejecting needs a reason. Needs the gateway release that adds these routes.
