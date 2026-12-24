@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — readers can suggest a news source (2026-12-24)
+
+- **`/sources/suggest` asks for a name, a website and a country.** Any signed-in reader can send one, from a button on the Sources page. The gateway queues it (`POST /api/user/source-suggestions`), and says so when we already carry the source or have turned it down.
+- **Staff decide on `/admin/sources`.** Suggestions are listed most asked-for first. Approving finds the outlet's feed and starts collecting it; rejecting needs a reason. Needs the gateway release that adds these routes.
+
 ### Fixed — top stories missing from the front page (2026-12-23, refs #325)
 
 - **A country's top stories open that country's articles, not everyone's.** The rail ranks the newest 200 articles from the chosen countries, and found them by opening every article newest first and testing its publisher. For Zimbabwe, the default, that was 8,345 whole articles to keep 200, and four or five times an hour it passed the 15 s limit and the rail came back empty. The 200 are now picked from an index that lists each publisher's articles by date (`section_feedSource_status_moderation_datePublished`, already on `articles`): 230 keys and no articles for 50 publishers. Only the 200 are opened. The 0.8% of articles whose feed sets a section of its own are no longer candidates for this rail.

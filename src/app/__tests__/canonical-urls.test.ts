@@ -61,6 +61,12 @@ describe('routes that previously inherited the homepage canonical', () => {
     );
   });
 
+  it('/sources/suggest declares its own canonical, not the /sources one', async () => {
+    vi.doMock('@/components/sources/suggest-source-form', () => ({ SuggestSourceForm: () => null }));
+    const { metadata } = await import('../sources/suggest/page');
+    expect(String(metadata.alternates?.canonical)).toBe('https://news.mukoko.com/sources/suggest');
+  });
+
   it('/topic/[slug] canonicalises to itself, not the homepage', async () => {
     const { generateMetadata } = await import('../topic/[slug]/page');
     const meta = await generateMetadata({
