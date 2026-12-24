@@ -1,28 +1,36 @@
 /**
- * The Nyuchi API (`api.nyuchi.com/v1`) — the one read path this app is moving to.
+ * The Nyuchi Servers API (`api.nyuchiservers.com`): the one read path this app
+ * is moving to.
  *
  * WHY
  * ---
  * On 2026-10-02 this app's direct MongoDB reads saturated the Atlas cluster
- * that ingestion writes to: the analytics console timed out on every query and
- * `/topic/[slug]` returned ~21.6k 500s in a day. The agreed architecture
- * (nyuchi/api-gateway `docs/architecture/data-access.md`) puts the API gateway
- * in front of the data — Doris for aggregation and search, MongoDB for single
- * records, cached and rate limited there — and makes this app a thin client of
- * the same `/v1` contracts the super apps will use.
+ * that ingestion writes to, and on 2026-12-17 MongoDB warned again that the
+ * Nyuchi Platform cluster was overwhelmed, with this app's feed, topic and
+ * author reads at the top of the slow log. Internal apps read the data through
+ * the Servers API (nyuchi/nyuchi-servers-api, on Cloudflare), which keeps the
+ * queries index-aware and the answers cached in one place. The public Nyuchi
+ * API is not built for internal use, so this client no longer calls it.
+ *
+ * The paths are the same `/v1/news/...` contracts the Nyuchi API served; the
+ * Servers API's news namespaces are a port of them.
  *
  * THE SWITCH, AND WHY MERGING THIS CHANGES NOTHING ON ITS OWN
  * ----------------------------------------------------------
  * `NEWS_DATA_SOURCE` picks the path: `gateway` (the default) or `mongo`. The
- * gateway path is taken only when it is CONFIGURED — `NYUCHI_API_URL` plus the
- * internal key pair `NYUCHI_API_CLIENT_ID` / `NYUCHI_API_CLIENT_SECRET`. With
- * any of those unset, every read runs exactly as it did before.
+ * gateway path is taken only when it is CONFIGURED: `SERVERS_API_KEY`, this
+ * app's own internal key (`nyk_<id>.nys_<secret>`, scopes `news-read` and
+ * `news-analytics-read`). `SERVERS_API_URL` overrides the address, for a
+ * staging origin. With the key unset, every read runs exactly as it did before.
+ *
+ * A read sends only the key, no person's token: the Servers API answers as it
+ * would to the public, so nothing a reader may not see comes back.
  *
  * WHEN THE GATEWAY FAILS, NOTHING FALLS BACK TO MONGODB
  * -----------------------------------------------------
  * `viaGateway` used to answer a failed gateway call by running the direct
  * MongoDB read instead. That moved the load onto Atlas at exactly the moment
- * something was already slow or down — a gateway outage became an Atlas
+ * something was already slow or down: a gateway outage became an Atlas
  * stampede, the failure mode of 2026-10-02 in reverse. Now a failed call logs
  * `[gateway-unavailable]` and either returns the caller's `unavailable` value
  * (an empty-but-typed, explicitly degraded result) or rethrows, so:
@@ -36,13 +44,12 @@
  *     degraded state (`ok: false`, an empty rail, the pinned country list).
  *
  * The direct read still runs when the gateway is NOT enabled
- * (`NEWS_DATA_SOURCE=mongo`, or the API unconfigured) — that switch is the
- * deliberate way back to Atlas, and it is an operator decision, not an
- * automatic one.
+ * (`NEWS_DATA_SOURCE=mongo`, or no key): that switch is the deliberate way back
+ * to Atlas, and it is an operator decision, not an automatic one.
  *
- * SERVER ONLY. The key pair is a first-party credential; it is read from
- * server env and must never reach a client bundle. Import this only from
- * Server Actions, Server Components and Route Handlers.
+ * SERVER ONLY. The key is a first-party credential; it is read from server env
+ * and must never reach a client bundle. Import this only from Server Actions,
+ * Server Components and Route Handlers. Nothing here logs the key or a body.
  */
 
 export type DataSource = 'gateway' | 'mongo'
@@ -52,18 +59,19 @@ export function dataSource(): DataSource {
   return process.env.NEWS_DATA_SOURCE?.trim().toLowerCase() === 'mongo' ? 'mongo' : 'gateway'
 }
 
+/** Where the Servers API answers. */
+export const DEFAULT_SERVERS_API_URL = 'https://api.nyuchiservers.com'
+
 interface GatewayConfig {
   baseUrl: string
-  clientId: string
-  clientSecret: string
+  key: string
 }
 
 function config(): GatewayConfig | null {
-  const baseUrl = process.env.NYUCHI_API_URL?.trim().replace(/\/+$/, '')
-  const clientId = process.env.NYUCHI_API_CLIENT_ID?.trim()
-  const clientSecret = process.env.NYUCHI_API_CLIENT_SECRET?.trim()
-  if (!baseUrl || !clientId || !clientSecret) return null
-  return { baseUrl, clientId, clientSecret }
+  const key = process.env.SERVERS_API_KEY?.trim()
+  if (!key) return null
+  const baseUrl = (process.env.SERVERS_API_URL?.trim() || DEFAULT_SERVERS_API_URL).replace(/\/+$/, '')
+  return { baseUrl, key }
 }
 
 /** True when reads should go to the gateway: selected AND configured. */
@@ -135,7 +143,7 @@ export async function gatewayGet<T>(
   options: GatewayGetOptions,
 ): Promise<GatewayEnvelope<T>> {
   const cfg = config()
-  if (!cfg) throw new GatewayError('Nyuchi API is not configured', null)
+  if (!cfg) throw new GatewayError('The Servers API is not configured', null)
 
   const url = `${cfg.baseUrl}${path}${buildQuery(params)}`
   let res: Response
@@ -144,8 +152,7 @@ export async function gatewayGet<T>(
       method: 'GET',
       headers: {
         Accept: 'application/json',
-        'X-Client-Id': cfg.clientId,
-        'X-Client-Secret': cfg.clientSecret,
+        'x-nyuchi-internal-key': cfg.key,
       },
       signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
       ...(options.revalidate > 0

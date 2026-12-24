@@ -205,8 +205,10 @@ export default function SourcesPage() {
     const total = sources.length;
     const withArticles = sources.filter((s) => (s.article_count || 0) > 0).length;
     const totalArticles = sources.reduce((sum, s) => sum + (s.article_count || 0), 0);
+    // Counts come from a separate read. Without it they are unknown, not zero.
+    const counted = sources.every((s) => s.article_count !== undefined);
     const withErrors = sources.filter(hasHighErrorRate).length;
-    return { total, withArticles, totalArticles, withErrors };
+    return { total, withArticles, totalArticles, counted, withErrors };
   }, [sources]);
 
   // Filter & sort
@@ -278,7 +280,9 @@ export default function SourcesPage() {
             News Sources
           </h1>
           <p className="text-text-secondary">
-            {stats.total} sources aggregating {stats.totalArticles.toLocaleString()} articles across Africa.
+            {stats.counted
+              ? `${stats.total} sources aggregating ${stats.totalArticles.toLocaleString()} articles across Africa.`
+              : `${stats.total} sources across Africa.`}
           </p>
           <Link
             href="/sources/suggest"
@@ -292,8 +296,12 @@ export default function SourcesPage() {
         {/* Stats bar */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
           <StatCard label="Total Sources" value={stats.total} />
-          <StatCard label="Actively Publishing" value={stats.withArticles} />
-          <StatCard label="Total Articles" value={stats.totalArticles} />
+          {stats.counted && (
+            <>
+              <StatCard label="Actively Publishing" value={stats.withArticles} />
+              <StatCard label="Total Articles" value={stats.totalArticles} />
+            </>
+          )}
           <StatCard
             label="Fetch Issues"
             value={stats.withErrors}
@@ -461,7 +469,7 @@ function SourceRow({ source, showRecord }: { source: Source; showRecord: boolean
   const provenance = source.country_code_source
     ? PROVENANCE[source.country_code_source]
     : undefined;
-  const articleCount = source.article_count || 0;
+  const articleCount = source.article_count;
   const hasIssues = hasHighErrorRate(source);
   const isInactive = articleCount === 0;
 
@@ -564,7 +572,7 @@ function SourceRow({ source, showRecord }: { source: Source; showRecord: boolean
           <p
             className={`text-sm font-semibold ${isInactive ? "text-text-tertiary" : "text-foreground"}`}
           >
-            {articleCount.toLocaleString()}
+            {articleCount === undefined ? "—" : articleCount.toLocaleString()}
           </p>
           <p className="text-xs text-text-tertiary">articles</p>
         </div>
@@ -573,7 +581,7 @@ function SourceRow({ source, showRecord }: { source: Source; showRecord: boolean
         <div className="w-6 flex justify-center" title={statusTitle(source)}>
           {hasIssues ? (
             <AlertTriangle className="w-4 h-4 text-warning" />
-          ) : articleCount > 0 ? (
+          ) : !isInactive ? (
             <CheckCircle className="w-4 h-4 text-success" />
           ) : (
             <div className="w-2 h-2 rounded-full bg-text-tertiary" />
@@ -590,7 +598,10 @@ function statusTitle(source: Source): string {
     const fetchCount = source.fetch_count || 0;
     return `High error rate: ${errorCount} errors in ${fetchCount} fetches${source.last_error ? ` — ${source.last_error}` : ""}`;
   }
-  if ((source.article_count || 0) === 0) {
+  if (source.article_count === undefined) {
+    return "Article count unavailable";
+  }
+  if (source.article_count === 0) {
     return "No articles collected yet";
   }
   return `Healthy — ${source.article_count} articles, ${source.fetch_count || 0} fetches`;
