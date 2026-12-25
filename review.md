@@ -18,12 +18,12 @@ The Husky pre-commit hook runs `vitest related` → `typecheck` → `build` on s
 ### 1. Data-flow boundaries (see `AGENTS.md` Rule 1)
 
 - [ ] Reads go through Server Actions → `news` DB, not the gateway Worker.
-- [ ] The only frontend→gateway calls are admin mutations via `src/lib/admin/gateway.ts` (WorkOS token forwarded).
+- [ ] The only frontend→gateway calls are reader source suggestions and the publisher pages (WorkOS token forwarded).
 - [ ] No new article sub-object siloing another domain's data; the feed only **reads** `engagement.*` category/tag fields the pipeline writes.
 
 ### 2. Auth & RBAC (see `auth.md`)
 
-- [ ] `/admin` access is gated by the authoritative server-side check in `src/app/admin/layout.tsx` (`withAuth()` + `resolveTier`), not by middleware/cookie presence.
+- [ ] No admin pages here (they belong in the Mukoko admin console); a private page checks `withAuth()` on the server, not middleware/cookie presence.
 - [ ] RBAC grants are honored only inside the platform-team org (`WORKOS_PLATFORM_ORG_ID`); no unscoped role/permission check.
 - [ ] No secret (`WORKOS_API_KEY`, `MONGODB_URI`, `FLY_TRIGGER_TOKEN`) reaches a client component or is logged.
 
@@ -50,5 +50,5 @@ The Husky pre-commit hook runs `vitest related` → `typecheck` → `build` on s
 ## Reviewing an automated PR (claude[bot] / CI autofix)
 
 - Verify each claimed finding against the actual code first.
-- Confirm the fix doesn't move a read off the Server Action path, weaken the admin gate, or drop a security helper.
+- Confirm the fix doesn't move a read off the Server Action path, weaken a server-side access check, or drop a security helper.
 - Re-run `test` + `typecheck` + `lint` + `build` before merging.

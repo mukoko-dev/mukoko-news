@@ -50,7 +50,6 @@ const PAGE_ROUTES = [
   "/",
   "/article/abc123",
   "/search",
-  "/admin",
   "/insights",
   "/profile",
   "/settings",

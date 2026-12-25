@@ -17,7 +17,7 @@ const ROLES = [
  * Tier-2 publisher claim form. A signed-in user asserts they represent a
  * publication; the submission is a Server Action that proxies to the gateway
  * (which resolves the claimant's identity and writes the `submitted` claim).
- * Staff then review it in /admin/publishers.
+ * Staff then review it in the Mukoko admin console.
  */
 export function PublisherClaimForm() {
   const { user, loading } = useAuth()

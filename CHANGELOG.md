@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: news admin is in the Mukoko admin console (2026-12-24)
+
+- **Staff now run Mukoko News at `admin.mukoko.com/news`**: sources and reader suggestions, moderation, publisher claims and the figures. The admin pages here are gone, and their old addresses lead to the console.
+- **Nothing changes for readers.** Suggesting a source stays on this site.
+
 ### Added: home and work address on Profile (2026-12-25)
 
 - **Signed-in people can keep a home and a work address on their Profile**, once for every Mukoko app. Both are optional and only the person can see them. The rows appear when `SERVERS_API_PERSON_KEY` is set.

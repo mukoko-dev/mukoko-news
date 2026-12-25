@@ -15,25 +15,20 @@ Web users sign in via the **WorkOS-hosted AuthKit page**. Every sign-in entry po
 
 - `src/app/sign-in/page.tsx` — the single sign-in entry point: `dynamic = 'force-dynamic'`; validates `returnTo` (root-relative only); signed-in users skip straight to `returnTo`; otherwise redirects to `/auth/login?returnTo=…`. When a callback failure returns the user with `?error=…`, it renders a branded **error card with a manual "Try again" link** (→ `/auth/login`) instead of auto-redirecting — an automatic bounce would loop on a persistent failure.
 - `src/app/auth/login/route.ts` — the **AuthKit initiate-login endpoint** (the WorkOS application's `initiateLoginUri` points at `https://news.mukoko.com/auth/login`) and the **only** `getSignInUrl()` call site (Route Handler — see the cookie constraint above): 307s into a fresh hosted sign-in; also used by IdP-initiated flows and hosted-page restarts. On failure it redirects to `/sign-in?error=login_unavailable` (the manual-retry card).
-- `src/app/admin/layout.tsx` — the unauthenticated branch redirects to `/sign-in?returnTo=/admin`. The RBAC tier gate for authenticated users is unchanged.
 - `src/app/dashboard/page.tsx` — signed-out redirects to `/sign-in?returnTo=/dashboard`.
 - `src/app/profile/page.tsx` — the signed-out "Sign in or create account" button links to `/sign-in?returnTo=/profile`.
 - `src/app/layout.tsx` — wraps the app in `AuthKitProvider`.
 - `src/app/auth/callback/route.ts` — WorkOS OAuth callback. Built on `handleAuth({ returnPathname, onError })` and hardened: it short-circuits a WorkOS `error` param or a missing `code`, and any code-exchange failure redirects to `/sign-in?error=…` instead of throwing an HTTP 500. Required env: `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_REDIRECT_URI`, `WORKOS_COOKIE_PASSWORD`.
 - `src/lib/auth/actions.ts` — `isSignedIn()` and `signOutAction()` (AuthKit `signOut()`, clears the session cookie, returns on-site). The former inline Magic Auth / MFA actions are gone.
-- `src/middleware.ts` — AuthKit **session-refresh only**. `middlewareAuth` is **NOT** enabled — nearly every route (home, articles, discover, search, embed, health, engagement APIs) must stay publicly readable; a middleware-wide gate would need an allowlist of the whole site to protect only `/admin`. The page-level gates do that job. The matcher excludes `_next/*`, `favicon.ico`, `embed`, `robots.txt`, `sitemap.xml`.
+- `src/middleware.ts` — AuthKit **session-refresh only**. `middlewareAuth` is **NOT** enabled — nearly every route (home, articles, discover, search, embed, health, engagement APIs) must stay publicly readable; private pages check the session themselves. The matcher excludes `_next/*`, `favicon.ico`, `embed`, `robots.txt`, `sitemap.xml`.
 
 `WORKOS_REDIRECT_URI` (`https://news.mukoko.com/auth/callback`) must stay registered in the WorkOS dashboard for the active `WORKOS_CLIENT_ID`, and the application's `initiateLoginUri` must stay `https://news.mukoko.com/auth/login` — the hosted flow depends on the client/redirect config being correct.
 
-## The admin gate is the server component, not middleware
+## Staff work happens in the Mukoko admin console
 
-**`/admin` is NOT gated in middleware** — cookie presence is spoofable. The authoritative gate is `src/app/admin/layout.tsx`:
+This site has no admin pages. Sources, reader suggestions, moderation and publisher claims are in the console at `https://admin.mukoko.com/news` (`mukoko-dev/mukoko-events-admin`), which has its own server-side gate. `/admin/*` here only redirects there (`src/lib/admin-console.ts`), and the row on `/profile` is only a link.
 
-1. `withAuth()` (server-side) returns verified WorkOS claims.
-2. `resolveTier({ organizationId, role, permissions })` computes the tier.
-3. Unauthenticated → redirect to `/sign-in?returnTo=/admin` (the hosted AuthKit flow). `!canAccessAdmin(tier)` → render "Access denied". Otherwise render the admin app.
-
-Any new admin/privileged surface must perform its own server-side `withAuth()` + tier check. Never rely on the client or on middleware for authorization.
+Any privileged surface added here must perform its own server-side `withAuth()` + tier check. Never rely on the client or on middleware for authorization: cookie presence is spoofable.
 
 ## RBAC tiers (`src/lib/auth/roles.ts`)
 
@@ -46,7 +41,7 @@ Any new admin/privileged surface must perform its own server-side `withAuth()` +
 | `moderator`     | within platform-team org, role `moderator`/`support` **or** the `mukoko:news-moderator` permission |
 | `none`          | everyone else                                                                                      |
 
-`canAccessAdmin(tier)` allows moderator and above.
+`canAccessAdmin(tier)` is true for moderator and above. It decides who sees the link to the console.
 
 **Org scoping is mandatory.** All grants are honored **only inside the platform-team org** (`WORKOS_PLATFORM_ORG_ID`). WorkOS permission slugs are environment-wide, so an unscoped check would leak access across orgs. Never add a role/permission check that isn't gated by the platform org.
 
@@ -56,7 +51,7 @@ There are **two** authorization systems here and they must not meet.
 
 |                         | source of truth                  | grants                    | gate                            |
 | ----------------------- | -------------------------------- | ------------------------- | ------------------------------- |
-| **Platform tiers**      | the verified WorkOS access token | `/admin`, moderation      | `src/lib/auth/roles.ts`         |
+| **Platform tiers**      | the verified WorkOS access token | staff reads, console link | `src/lib/auth/roles.ts`         |
 | **Entity capabilities** | `entity.memberships` in MongoDB  | actions on **one** entity | `src/lib/auth/entity-access.ts` |
 
 `getMyEntityAccess()` / `getEntityAccess(entityId)` / `requireEntityCapability(entityId, cap)` resolve a membership into `entity:read`, `entity:manage` or `entity:members`, scoped to the entity named in the call. `requireEntityCapability` throws `ForbiddenError`.
@@ -65,9 +60,8 @@ There are **two** authorization systems here and they must not meet.
 
 1. `entity-access.ts` imports nothing from `roles.ts` and no value it returns can be widened into a `Tier`.
 2. `roles.ts` reads no database; it answers from the token alone.
-3. `src/app/admin/layout.tsx` takes no membership input.
 
-`src/lib/__tests__/entity-access.test.ts` asserts all three by reading the source files, so wiring them together fails CI instead of quietly widening access.
+`src/lib/__tests__/entity-access.test.ts` asserts both by reading the source files, so wiring them together fails CI instead of quietly widening access.
 
 **Why the bar is this high.** `entity` is written by the gateway's WorkOS webhook, not by this app, and MongoDB's validators are `validationLevel: "moderate"` with no `additionalProperties: false` — they accept whatever a writer sends. On the live cluster that has already produced an **active** membership carrying `permissions: ["platform:admin"]`, on an entity with no `workosOrgId` to reconcile it against. Several other active memberships are of `entityType: "family"` entities; founding your own household is not staff access. Honouring a slug from that collection would make every writer to `entity` an authority on who administers Mukoko News.
 
@@ -89,7 +83,7 @@ const { user } = await withAuth()
 - WorkOS env vars: `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_REDIRECT_URI`, `WORKOS_COOKIE_PASSWORD` (32+ chars), `WORKOS_PLATFORM_ORG_ID`.
 - Other server secrets: `MONGODB_URI`, `FLY_TRIGGER_TOKEN`, `GATEWAY_API_URL`.
 - **None of these may reach a client component or the browser bundle.** Keep `withAuth()`, Server Actions, and Route Handlers server-side; pass only non-sensitive, resolved data to client components.
-- Admin mutations forward the user's WorkOS **access token** as a Bearer header to the gateway, which re-verifies the same RBAC — the frontend never trusts its own tier check alone for a mutation.
+- Reader source suggestions and publisher claims forward the user's WorkOS **access token** as a Bearer header to the gateway, which verifies it again.
 
 ## Engagement identity
 

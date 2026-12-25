@@ -1,8 +1,8 @@
 /**
- * WorkOS RBAC tier resolution for the Next.js admin app.
+ * WorkOS RBAC tier resolution: is this person platform staff?
  *
- * Mirrors the semantics of backend/middleware/workosAuth.ts so the admin UI
- * gates the same way the gateway Worker does. The WorkOS access token (and the
+ * Mirrors the gateway's middleware/workosAuth.ts, so this site and the Worker
+ * agree on who is staff. The WorkOS access token (and the
  * `withAuth()` UserInfo derived from it) carries `organizationId`, `role`, and
  * `permissions` claims.
  *
@@ -69,7 +69,7 @@ export function resolveTier(claims: WorkOSClaims | null | undefined): Tier {
   return 'none'
 }
 
-/** Anyone at moderator or above may enter the admin app. */
+/** Anyone at moderator or above is offered the admin console. */
 export function canAccessAdmin(tier: Tier): boolean {
   return tier === 'moderator' || tier === 'admin' || tier === 'superadmin'
 }
