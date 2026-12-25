@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: author pages read each byline's stored summary (2026-12-25)
+
+- **An author page is now one read of the byline's summary on the Servers API**, instead of counting the byline's whole year of articles on every page. On 2026-12-25 a crawler opened 79 author pages in two and a half hours, and each count fetched about 550 articles from MongoDB.
+- **Readers see the same page.** A byline with no summary yet is counted as before, and a failed read shows the page as unavailable rather than counting. The summaries come from nyuchi/nyuchi-servers-api#342 and fill in once it is switched on.
+
 ### Changed: news admin is in the Mukoko admin console (2026-12-24)
 
 - **Staff now run Mukoko News at `admin.mukoko.com/news`**: sources and reader suggestions, moderation, publisher claims and the figures. The admin pages here are gone, and their old addresses lead to the console.
