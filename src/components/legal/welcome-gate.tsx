@@ -169,12 +169,19 @@ export function WelcomeGate() {
           </p>
           <p>
             To use Mukoko News you need to agree to our{" "}
-            <Link href="/terms" className="font-medium text-primary underline">
+            {/* The gate focuses this link itself when it opens, which is not a
+                reader reaching for it, so neither link fetches ahead. */}
+            <Link
+              href="/terms"
+              prefetch={false}
+              className="font-medium text-primary underline"
+            >
               Terms of Service
             </Link>{" "}
             and{" "}
             <Link
               href="/privacy"
+              prefetch={false}
               className="font-medium text-primary underline"
             >
               Privacy Policy
