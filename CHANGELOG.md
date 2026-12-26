@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: pages are fetched ahead only when a reader reaches for a link (2026-12-26)
+
+- **A link now fetches its page on hover, keyboard focus or touch**, instead of as soon as it is on screen. One page view used to ask for a dozen or more other pages, mostly for crawlers that never open them.
+- **Crawlers are asked to stay off the sign-in pages**, which every page links to. Every story, topic and author page is still open to them.
+
 ### Changed: author pages read each byline's stored summary (2026-12-25)
 
 - **An author page is now one read of the byline's summary on the Servers API**, instead of counting the byline's whole year of articles on every page. On 2026-12-25 a crawler opened 79 author pages in two and a half hours, and each count fetched about 550 articles from MongoDB.

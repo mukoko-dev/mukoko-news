@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { Bookmark, Loader2, RefreshCw, Upload } from "@/lib/icons";
 import { useAuth } from "@workos-inc/authkit-nextjs/components";
 import { ArticleCard } from "@/components/article-card";

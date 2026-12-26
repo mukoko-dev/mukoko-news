@@ -6,7 +6,7 @@
 import { useNyuchiHarness } from "@/lib/harness";
 
 import * as React from "react";
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import {
   Clock,
   BookOpen,

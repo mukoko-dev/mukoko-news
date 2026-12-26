@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { Mail, MessageCircle, ChevronRight, BookOpen } from "@/lib/icons";
 import { SUPPORT_EMAIL, SUPPORT_URL } from "@/lib/constants";
 

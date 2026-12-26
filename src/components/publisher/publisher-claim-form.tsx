@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import Link from 'next/link'
+import Link from '@/components/ui/intent-link'
 import { BadgeCheck, CheckCircle2, Loader2 } from '@/lib/icons'
 import { useAuth } from '@workos-inc/authkit-nextjs/components'
 import { submitPublisherClaim, type PublisherClaimInput } from '@/lib/publisher/actions'

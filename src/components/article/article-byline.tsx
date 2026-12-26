@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import Link from '@/components/ui/intent-link'
 import { BadgeCheck, MapPin } from '@/lib/icons'
 import { SourceIcon, sourceIconProps } from '@/components/ui/source-icon'
 import { STATIC_COUNTRIES } from '@/lib/countries'

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import Link from 'next/link'
+import Link from '@/components/ui/intent-link'
 import { CheckCircle2, Loader2, Send } from '@/lib/icons'
 import { useAuth } from '@workos-inc/authkit-nextjs/components'
 import { COUNTRIES } from '@/lib/constants'
