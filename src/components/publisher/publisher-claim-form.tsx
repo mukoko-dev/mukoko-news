@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
-import { BadgeCheck, CheckCircle2, Loader2 } from 'lucide-react'
+import { BadgeCheck, CheckCircle2, Loader2 } from '@/lib/icons'
 import { useAuth } from '@workos-inc/authkit-nextjs/components'
 import { submitPublisherClaim, type PublisherClaimInput } from '@/lib/publisher/actions'
 
@@ -17,7 +17,7 @@ const ROLES = [
  * Tier-2 publisher claim form. A signed-in user asserts they represent a
  * publication; the submission is a Server Action that proxies to the gateway
  * (which resolves the claimant's identity and writes the `submitted` claim).
- * Staff then review it in /admin/publishers.
+ * Staff then review it in the Mukoko admin console.
  */
 export function PublisherClaimForm() {
   const { user, loading } = useAuth()

@@ -119,6 +119,13 @@ export default function PrivacyPage() {
             account the first time you interact while signed in, so your history
             follows you between devices.
           </p>
+          <p>
+            You can add a home and a work address to your Mukoko profile. Both
+            are optional, only you can see them, and you can remove them at any
+            time. To know roughly where an address is, we ask OpenStreetMap for
+            its street or suburb, never the house number and never who is
+            asking.
+          </p>
 
           <h3 className="pt-2 font-medium text-foreground">Operationally</h3>
           <p>

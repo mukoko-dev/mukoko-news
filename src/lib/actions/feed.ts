@@ -17,12 +17,13 @@ import { getDb } from '@/lib/mongodb/client'
 import { resolveEngagementSubject, claimSessionEngagement } from '@/lib/engagement'
 import { getArticles, getArticleById, getRelatedArticles, getNewsByteArticles, searchArticles, SearchBusyError, getSavedArticles, getTopicTimeline } from '@/lib/mongodb/articles'
 import { getCategories, getTrendingCategories } from '@/lib/mongodb/categories'
-import { getSources, getSourceAuthors, getStats, getTrendingAuthors } from '@/lib/mongodb/sources'
+import { getSources, getSourceArticleCounts, getSourceAuthors, getStats, getTrendingAuthors } from '@/lib/mongodb/sources'
 import { getTopCountriesByRecentVolume } from '@/lib/mongodb/coverage'
-import { viaGateway } from '@/lib/nyuchi-api/client'
+import { gatewayGet, viaGateway } from '@/lib/nyuchi-api/client'
 import { fetchWindowCountries } from '@/lib/nyuchi-api/news-analytics'
 import { fetchTopicTimeline } from '@/lib/nyuchi-api/news-topics'
 import { fetchRelatedArticles } from '@/lib/nyuchi-api/news-articles'
+import { fetchFeed } from '@/lib/nyuchi-api/news-feed'
 import {
   clampInt,
   countryCodeSchema,
@@ -34,6 +35,40 @@ import {
 } from '@/lib/safety'
 import type { Article } from '@/lib/api'
 import type { SourceAuthor } from '@/lib/mongodb/sources'
+
+type FeedRead = Parameters<typeof getArticles>[0] & object
+
+/**
+ * One feed read: through the Servers API's `/v1/news/feed` when the gateway is
+ * enabled, else the direct MongoDB read, never both (see `viaGateway`).
+ *
+ * `latest` pages by cursor and `popular` (and `trending`, which this app has
+ * always ranked the same way) by page inside the API's 200-article pool. A
+ * numbered page of the latest feed without a cursor is answered as an empty
+ * last page on the gateway path: serving it would be a `skip` over the
+ * collection, no screen asks for one, and the cursor is the way through.
+ */
+function readFeed(params: FeedRead) {
+  const direct = () => getArticles(params)
+  const popular = params.sort === 'popular' || params.sort === 'trending'
+  const numberedLatest = !popular && (params.page ?? 1) > 1 && !params.cursor
+  const categories = params.categories?.length ? params.categories : params.category ? [params.category] : undefined
+  return viaGateway(
+    'feed',
+    async () =>
+      numberedLatest
+        ? { articles: [], total: null, nextCursor: null, hasMore: false }
+        : fetchFeed({
+            limit: params.limit ?? 20,
+            categories,
+            countries: params.countries,
+            cursor: params.cursor,
+            sort: popular ? 'popular' : 'latest',
+            page: params.page,
+          }),
+    direct,
+  )
+}
 
 /**
  * Run a read, and on failure return `fallback` instead of throwing.
@@ -110,13 +145,13 @@ export async function getSectionedFeedAction(params: {
     })
 
   const [topResult, latestResult, categoryResult] = await Promise.all([
-    track('topStories', () => getArticles({ limit: 5, sort: 'popular', countries }), EMPTY_PAGE),
-    track('latest', () => getArticles({ limit: 20, sort: 'latest', countries }), EMPTY_PAGE),
+    track('topStories', () => readFeed({ limit: 5, sort: 'popular', countries }), EMPTY_PAGE),
+    track('latest', () => readFeed({ limit: 20, sort: 'latest', countries }), EMPTY_PAGE),
     // Fallback is `null`, not EMPTY_PAGE, so a failed category read falls through
     // to the existing "?? latest.slice(0, 10)" below. Returning an empty page
     // would satisfy `??` and leave the rail blank instead.
     categories?.length
-      ? track('yourNews', () => getArticles({ limit: 10, countries, categories, sort: 'latest' }), null)
+      ? track('yourNews', () => readFeed({ limit: 10, countries, categories, sort: 'latest' }), null)
       : Promise.resolve(null),
   ])
 
@@ -172,7 +207,7 @@ export async function getArticlesAction(params: {
   return safeRead(
     'articles',
     () =>
-      getArticles({
+      readFeed({
         limit: safe.limit ?? 20,
         page: safe.page ?? 1,
         cursor,
@@ -192,9 +227,9 @@ export async function getArticleAction(id: string) {
 }
 
 /**
- * Articles related to this one — Atlas Vector Search over the article's own
- * BGE-M3 embedding, falling back to same-category recency when the article has
- * no embedding yet.
+ * Articles related to this one: the newest that share its tags and category,
+ * falling back to the same publisher's latest for an article enrichment has not
+ * tagged yet.
  *
  * `getRelatedArticles` has existed in the Mongo layer since the reads were
  * written and nothing ever called it: there was no Server Action, so the
@@ -311,8 +346,27 @@ export async function getTrendingCategoriesAction(limit = 8) {
   )
 }
 
-export async function getSourcesAction() {
-  return safeRead('sources', () => getSources(), [])
+const cachedSourceArticleCounts = unstable_cache(
+  () => getSourceArticleCounts(),
+  ['source-article-counts'],
+  { revalidate: 900, tags: ['sources'] }
+)
+
+type ListedSource = Awaited<ReturnType<typeof getSources>>[number] & {
+  /** Published articles from this source. Absent when they could not be counted. */
+  article_count?: number
+}
+
+/** Active sources, most published articles first; by name when the counts are missing. */
+export async function getSourcesAction(): Promise<ListedSource[]> {
+  const [sources, counts] = await Promise.all([
+    safeRead('sources', () => getSources(), []),
+    safeRead('sourceArticleCounts', () => cachedSourceArticleCounts(), null),
+  ])
+  if (!counts) return sources
+  return sources
+    .map((s) => ({ ...s, article_count: counts[s.id] ?? 0 }))
+    .sort((a, b) => b.article_count - a.article_count)
 }
 
 /**

@@ -13,7 +13,7 @@ import {
   Bookmark,
   Share2,
   Check,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Markdown, decodeHtmlEntities } from "@/components/ui/markdown";
 import { type Article } from "@/lib/api";
 import { getArticleAction } from "@/lib/actions/feed";

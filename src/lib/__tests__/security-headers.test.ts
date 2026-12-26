@@ -50,9 +50,9 @@ const PAGE_ROUTES = [
   "/",
   "/article/abc123",
   "/search",
-  "/admin",
   "/insights",
   "/profile",
+  "/settings",
 ];
 const EMBED_ROUTES = ["/embed", "/embed/iframe"];
 const API_ROUTES = [

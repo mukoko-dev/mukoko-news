@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { User } from 'lucide-react';
+import { User } from '@/lib/icons';
 import { useAuth } from '@workos-inc/authkit-nextjs/components';
 import { getMyProfileAction } from '@/lib/actions/profile';
 import type { MyProfile } from '@/lib/mongodb/identity';
@@ -72,8 +72,9 @@ export function UserAvatar({ onDark = false }: { onDark?: boolean }) {
     );
   }
 
-  const first = profile?.givenName ?? user.firstName;
-  const last = profile?.familyName ?? user.lastName;
+  // The profile already falls back to the session where nothing is saved.
+  const first = profile ? profile.givenName : user.firstName;
+  const last = profile ? profile.familyName : user.lastName;
   const picture = profile?.picture ?? user.profilePictureUrl;
   const showPicture = !imageFailed && isValidImageUrl(picture);
   const name = profile?.name || [first, last].filter(Boolean).join(' ') || user.email;

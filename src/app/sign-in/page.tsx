@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { ArrowLeft, ShieldAlert } from 'lucide-react'
+import { ArrowLeft, ShieldAlert } from '@/lib/icons'
 import { withAuth } from '@workos-inc/authkit-nextjs'
 import { AppIcon } from '@/components/ui/app-icon'
 

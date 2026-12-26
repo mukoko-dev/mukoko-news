@@ -3,7 +3,7 @@
 import { useState, useEffect, useSyncExternalStore, useMemo } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { PanelLeft, PanelLeftClose, RotateCw, Search, Zap } from "lucide-react";
+import { PanelLeft, PanelLeftClose, RefreshCw, Search, Zap } from "@/lib/icons";
 import { UserAvatar } from "./user-avatar";
 import { DateTimeWeather } from "./datetime-weather";
 import { AppIcon } from "@/components/ui/app-icon";
@@ -21,12 +21,13 @@ const pageTitles: Record<string, string> = {
   "/": "Feed",
   "/discover": "Discover",
   "/newsbytes": "NewsBytes",
-  "/categories": "Categories",
+  "/categories": "Topics",
   "/insights": "Open Data & Insights",
   "/analytics": "Analytics",
   "/search": "Search",
   "/saved": "Saved Articles",
   "/profile": "Profile",
+  "/settings": "Settings",
   "/about": "About",
   "/help": "Help Center",
   "/terms": "Terms of Service",
@@ -247,7 +248,7 @@ export function Header() {
                 <span className="font-serif font-semibold lowercase text-[16px] sm:text-[20px] truncate max-w-[100px] sm:max-w-[160px]">
                   {pageTitle.toLowerCase()}
                 </span>
-                <RotateCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
               </button>
 
             </div>

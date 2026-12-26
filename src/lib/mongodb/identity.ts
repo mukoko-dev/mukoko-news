@@ -1,5 +1,6 @@
 import type { Db } from 'mongodb'
 import { getDomainDb } from './client'
+import { picksOf, pickUpdate, type PersonPicks, type PickKind } from '@/lib/person-picks'
 
 /**
  * Reads and writes for the signed-in user's own person record.
@@ -60,6 +61,23 @@ function toStringOrNull(value: unknown): string | null {
 }
 
 /**
+ * The given and family name to show. Every app saves `name`; the two parts can
+ * be older, because some apps used to change only the whole name. So where they
+ * disagree, the whole name wins: its first word is the given name and the rest
+ * the family name, the same split the platform's own API makes.
+ */
+function nameParts(doc: Record<string, unknown>): Pick<MyProfile, 'givenName' | 'familyName'> {
+  const givenName = toStringOrNull(doc.givenName)
+  const familyName = toStringOrNull(doc.familyName)
+  const words = toStringOrNull(doc.name)?.trim().split(/\s+/) ?? []
+  const joined = [givenName, familyName].filter(Boolean).join(' ')
+  if (words.length === 0 || words.join(' ') === joined.split(/\s+/).join(' ')) {
+    return { givenName, familyName }
+  }
+  return { givenName: words[0], familyName: words.slice(1).join(' ') || null }
+}
+
+/**
  * The signed-in user's person record, matched on `workosUserId` — the same key
  * the gateway's webhook upserts on.
  *
@@ -87,8 +105,7 @@ export async function getPersonByWorkosId(workosUserId: string): Promise<MyProfi
     if (!doc) return EMPTY
     return {
       personId: typeof doc._id === 'string' ? doc._id : null,
-      givenName: toStringOrNull(doc.givenName),
-      familyName: toStringOrNull(doc.familyName),
+      ...nameParts(doc),
       name: toStringOrNull(doc.name),
       preferredUsername: toStringOrNull(doc.preferredUsername),
       picture: toStringOrNull(doc.picture),
@@ -108,7 +125,6 @@ export interface PersonPatch {
   familyName?: string
   name?: string
   preferredUsername?: string
-  interests?: string[]
 }
 
 /**
@@ -127,10 +143,14 @@ export async function updatePersonByWorkosId(
   if (patch.familyName !== undefined) set.familyName = patch.familyName
   if (patch.name !== undefined) set.name = patch.name
   if (patch.preferredUsername !== undefined) set.preferredUsername = patch.preferredUsername
-  if (patch.interests !== undefined) set.interests = patch.interests
   if (Object.keys(set).length === 0) return true
 
-  set.updatedAt = new Date()
+  const now = new Date()
+  set.updatedAt = now
+  // Tells the platform's WorkOS sync that this edit is the newer one.
+  if (patch.name !== undefined || patch.givenName !== undefined || patch.familyName !== undefined) {
+    set.profileUpdatedAt = now
+  }
 
   try {
     const db = await getIdentityDb()
@@ -143,6 +163,45 @@ export async function updatePersonByWorkosId(
     return result.matchedCount > 0
   } catch (error) {
     console.error('[identity] updatePersonByWorkosId failed:', error)
+    return false
+  }
+}
+
+/** The reader's interests and activities, or null when their record could not be read. */
+export async function getPicksByWorkosId(workosUserId: string): Promise<PersonPicks | null> {
+  try {
+    const db = await getIdentityDb()
+    const doc = await db
+      .collection('persons')
+      .findOne(
+        { workosUserId, isActive: { $ne: false } },
+        { projection: { interests: 1, activities: 1 } }
+      )
+    return doc ? picksOf({ interests: doc.interests, activities: doc.activities }) : null
+  } catch (error) {
+    console.error('[identity] getPicksByWorkosId failed:', error)
+    return null
+  }
+}
+
+/** Add or remove one interest or activity on the reader's own record. No upsert, as above. */
+export async function updatePickByWorkosId(
+  workosUserId: string,
+  kind: PickKind,
+  id: string,
+  on: boolean
+): Promise<boolean> {
+  try {
+    const db = await getIdentityDb()
+    const result = await db
+      .collection('persons')
+      .updateOne(
+        { workosUserId, isActive: { $ne: false } },
+        pickUpdate(kind, id, on, new Date())
+      )
+    return result.matchedCount > 0
+  } catch (error) {
+    console.error('[identity] updatePickByWorkosId failed:', error)
     return false
   }
 }

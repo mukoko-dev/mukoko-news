@@ -9,16 +9,16 @@ import type { Article } from '@/lib/api'
 /**
  * "More in <category>" — the reader's next step.
  *
- * Backed by `getRelatedArticlesAction`, which runs Atlas Vector Search over the
- * article's own BGE-M3 embedding and falls back to same-category recency for
- * articles enrichment has not embedded yet. The Mongo read has existed since
+ * Backed by `getRelatedArticlesAction`, which reads the newest articles sharing
+ * this one's tags and category and falls back to the same publisher's latest for
+ * articles enrichment has not tagged yet. The Mongo read has existed since
  * the read layer was written and had **no caller**: there was no Server Action,
  * so the article page ended at the body and the only way onward was the back
  * button — on the one page where the reader has already told us what interests
  * them.
  *
- * Loaded on the client, after paint, deliberately: a vector search is the most
- * expensive read on this page and it sits below the fold, so making the article
+ * Loaded on the client, after paint, deliberately: these are the most reads on
+ * this page and the rail sits below the fold, so making the article
  * itself wait on it would trade the thing the reader came for against a thing
  * they have not scrolled to. Nothing renders until it resolves — no skeleton
  * for a section that may legitimately be empty, and no empty "More in …"

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
-import { WifiOff, Bookmark, Newspaper } from 'lucide-react';
+import { WifiOff, Bookmark, Newspaper } from '@/lib/icons';
 
 export const metadata: Metadata = {
   title: 'Offline',

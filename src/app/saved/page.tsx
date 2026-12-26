@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { Bookmark, Loader2, RefreshCw, CloudUpload } from "lucide-react";
+import { Bookmark, Loader2, RefreshCw, Upload } from "@/lib/icons";
 import { useAuth } from "@workos-inc/authkit-nextjs/components";
 import { ArticleCard } from "@/components/article-card";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
@@ -77,7 +77,7 @@ function SavedContent() {
       {/* Anonymous saves live in this browser only — nudge toward the account. */}
       {!authLoading && !user && (
         <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-outline bg-surface px-4 py-3 text-sm">
-          <CloudUpload className="w-4 h-4 text-secondary shrink-0" aria-hidden="true" />
+          <Upload className="w-4 h-4 text-secondary shrink-0" aria-hidden="true" />
           <span className="text-text-secondary">
             Saved articles are stored on this device.{" "}
             <Link

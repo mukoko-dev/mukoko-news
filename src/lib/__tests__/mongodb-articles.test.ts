@@ -18,10 +18,17 @@ import {
   getArticleById,
   getArticleBySlug,
   getRelatedArticles,
+  rankRelated,
+  RELATED_MAX_TIME_MS,
+  RELATED_PER_TAG,
+  TAG_FEED_INDEX,
+  CATEGORY_FEED_INDEX,
+  PUBLISHER_FEED_INDEX,
   getNewsByteArticles,
   searchArticles,
   getSavedArticles,
   getTopicTimeline,
+  topicSpellings,
   SearchBusyError,
   SEARCH_MAX_TIME_MS,
   encodeSavedCursor,
@@ -377,40 +384,95 @@ describe('getArticles (latest)', () => {
   });
 
   describe('filters', () => {
-    it('filters on the AI-classified categories, case-insensitively and anchored', async () => {
-      // Anchoring matters: an unanchored regex makes "health" match
-      // "mental-health" and "public-health", so a nav tab returns a superset of
-      // its own category.
+    it('filters on the AI-classified categories by exact, lowercased slug', async () => {
+      // An exact match seeks the category index; a case-insensitive regex
+      // cannot, and walked the whole corpus for a rare category (2026-12-17).
+      // Exact also cannot match "mental-health" for "health".
       const articles = collectionStub({ find: [[articleDoc()]] });
       useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
-      await getArticles({ category: 'health' });
+      await getArticles({ category: ' Health ' });
 
-      const filter = articles.findCalls[0].filter as Record<string, RegExp>;
-      expect(filter['engagement.interest_categories']).toEqual(/^health$/i);
+      const filter = articles.findCalls[0].filter as Record<string, unknown>;
+      expect(filter['engagement.interest_categories']).toBe('health');
       expect(filter).not.toHaveProperty('articleSection');
     });
 
-    it('escapes regex metacharacters in a caller-supplied category', async () => {
-      // These slugs arrive from the query string. An unescaped `.*` would match
-      // every category, and a `(` would throw a SyntaxError at request time.
+    it('treats a caller-supplied category as a literal, never a pattern', async () => {
+      // These slugs arrive from the query string. As a literal, `.*` matches
+      // nothing but itself, and nothing can throw at request time.
       const articles = collectionStub({ find: [[articleDoc()]] });
       useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
       await getArticles({ category: 'a.*b(' });
 
-      const filter = articles.findCalls[0].filter as Record<string, RegExp>;
-      expect(filter['engagement.interest_categories'].source).toBe('^a\\.\\*b\\($');
+      const filter = articles.findCalls[0].filter as Record<string, unknown>;
+      expect(filter['engagement.interest_categories']).toBe('a.*b(');
     });
 
     it('prefers the multi-category filter over the single one', async () => {
       const articles = collectionStub({ find: [[articleDoc()]] });
       useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
-      await getArticles({ categories: ['health', 'sport'], category: 'ignored' });
+      await getArticles({ categories: ['health', 'Sport', 'health'], category: 'ignored' });
 
-      const filter = articles.findCalls[0].filter as Record<string, { $in: RegExp[] }>;
-      expect(filter['engagement.interest_categories'].$in).toEqual([/^health$/i, /^sport$/i]);
+      const filter = articles.findCalls[0].filter as Record<string, { $in: string[] }>;
+      expect(filter['engagement.interest_categories'].$in).toEqual(['health', 'sport']);
+    });
+
+    it('seeks the category index for a category feed, and the date index otherwise', async () => {
+      const withCategory = collectionStub({ find: [[articleDoc()]] });
+      useDb({ articles: withCategory, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+      await getArticles({ categories: ['health'] });
+      expect(withCategory.findCalls[0].hint).toBe('interestCategories_status_moderation_datePublished');
+      // Equalities, not `$ne`: status and moderationStatus sit between the
+      // category and the date in that index, and a range there makes the read
+      // sort the whole category in memory.
+      expect(withCategory.findCalls[0].filter).toMatchObject({
+        status: { $in: ['approved', 'pending'] },
+        moderationStatus: { $in: ['active', 'flagged'] },
+      });
+
+      const plain = collectionStub({ find: [[articleDoc()]] });
+      useDb({ articles: plain, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+      await getArticles({});
+      expect(plain.findCalls[0].hint).toBe('status_1_datePublished_-1');
+      expect(plain.findCalls[0].filter).toMatchObject({ status: { $ne: 'rejected' } });
+    });
+
+    it('starts a later category page at its cursor, not back at the newest article', async () => {
+      const at = '2026-09-01T06:30:00.000Z';
+      const cursor = Buffer.from(`${at}|a1`, 'utf8').toString('base64url');
+      const articles = collectionStub({ find: [[articleDoc()]] });
+      useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+      await getArticles({ category: 'health', cursor });
+
+      const filter = articles.findCalls[0].filter as Record<string, unknown>;
+      expect(filter.datePublished).toEqual({ $lte: new Date(at) });
+      // The tie-break still decides which same-minute siblings were already seen.
+      expect(filter.$or).toEqual([
+        { datePublished: { $lt: new Date(at) } },
+        { datePublished: new Date(at), _id: { $lt: 'a1' } },
+      ]);
+    });
+
+    it('walks the date index when the category index does not exist', async () => {
+      const articles = collectionStub({
+        find: [new Error('hint provided does not correspond to an existing index'), [articleDoc()]],
+      });
+      useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const { articles: rows } = await getArticles({ category: 'health' });
+
+      expect(rows).toHaveLength(1);
+      expect(articles.findCalls.map((c) => c.hint)).toEqual([
+        'interestCategories_status_moderation_datePublished',
+        'status_1_datePublished_-1',
+      ]);
+      expect(spy).toHaveBeenCalled();
+      spy.mockRestore();
     });
 
     it('resolves a country filter through feedSources rather than guessing', async () => {
@@ -562,6 +624,120 @@ describe('getArticles (popular)', () => {
   });
 });
 
+describe('getArticles (popular, one country)', () => {
+  /**
+   * If this regresses, top stories for a country open every article published
+   * anywhere until 200 belong to it: 8,345 whole articles for Zimbabwe on
+   * 2026-12-23, and past the 15 s limit when they are not in memory. The front
+   * page then shows no top stories and says a section could not load.
+   */
+  const publishers = (n: number) => Array.from({ length: n }, (_, i) => sourceDoc({ _id: `src-${i}` }));
+  const at = (day: number) => new Date(Date.UTC(2026, 8, day));
+
+  it('picks the pool from the publisher index alone, then opens only those articles', async () => {
+    const articles = collectionStub({
+      find: [
+        [{ _id: 'new', datePublished: at(4) }, { _id: 'old', datePublished: at(2) }],
+        [
+          articleDoc({ _id: 'old', qualityScore: 0.9, datePublished: at(2) }),
+          articleDoc({ _id: 'new', qualityScore: 0.4, datePublished: at(4) }),
+        ],
+      ],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(2), publishers(2)] }) });
+
+    const result = await getArticles({ sort: 'popular', countries: ['ZW'] });
+
+    const [pick, open] = articles.findCalls;
+    expect(pick.hint).toBe(PUBLISHER_FEED_INDEX);
+    // Only fields the index holds, so no article is opened to choose the pool.
+    expect(pick.options).toEqual({ projection: { _id: 1, datePublished: 1 } });
+    expect(pick.sort).toEqual({ datePublished: -1 });
+    expect(pick.limit).toBe(200);
+    expect(pick.maxTimeMS).toBe(15000);
+    expect(pick.filter).toEqual({
+      articleSection: 'general',
+      feedSourceId: { $in: ['src-0', 'src-1'] },
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
+    });
+    expect(open.filter).toEqual({ _id: { $in: ['new', 'old'] } });
+    expect(open.options).toEqual({ projection: LIST_PROJECTION });
+    expect(open.maxTimeMS).toBe(15000);
+    expect(articles.findCalls).toHaveLength(2);
+    expect(result.articles.map((a) => a.id)).toEqual(['old', 'new']);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it('never asks for more index streams than MongoDB will merge, and keeps the newest 200 overall', async () => {
+    // Four streams a publisher, 200 at most: 50 publishers a read.
+    const batch = (from: number) =>
+      Array.from({ length: 150 }, (_, i) => ({ _id: `${from}-${i}`, datePublished: new Date(from - i * 1000) }));
+    const articles = collectionStub({ find: [batch(2_000_000_000), batch(3_000_000_000), []] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(60), []] }) });
+
+    await getArticles({ sort: 'popular', countries: ['ZA'] });
+
+    const sizes = articles.findCalls.slice(0, 2).map((c) => (c.filter as { feedSourceId: { $in: string[] } }).feedSourceId.$in.length);
+    expect(sizes).toEqual([50, 10]);
+    const opened = (articles.findCalls[2].filter as { _id: { $in: string[] } })._id.$in;
+    expect(opened).toHaveLength(200);
+    expect(opened.slice(0, 150).every((id) => id.startsWith('3000000000-'))).toBe(true);
+  });
+
+  it('is empty, without reading any article, for a country with no publishers', async () => {
+    const articles = collectionStub();
+    useDb({ articles, feedSources: collectionStub({ find: [[], []] }) });
+
+    const result = await getArticles({ sort: 'popular', countries: ['XX'] });
+
+    expect(result.articles).toEqual([]);
+    expect(articles.findCalls).toHaveLength(0);
+  });
+
+  it('walks the date index when nearly every publisher is selected', async () => {
+    const articles = collectionStub({ find: [[articleDoc()]] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(251), publishers(1)] }) });
+
+    await getArticles({ sort: 'popular', countries: ['ZA', 'NG'] });
+
+    expect(articles.findCalls).toHaveLength(1);
+    expect(articles.findCalls[0].hint).toBe('status_1_datePublished_-1');
+  });
+
+  it('leaves a category with a country on the category index', async () => {
+    const articles = collectionStub({ find: [[articleDoc()]] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(1), publishers(1)] }) });
+
+    await getArticles({ sort: 'popular', countries: ['ZW'], category: 'business' });
+
+    expect(articles.findCalls[0].hint).toBe(CATEGORY_FEED_INDEX);
+  });
+
+  it('walks the date index, and says so, if the publisher index is dropped', async () => {
+    const articles = collectionStub({
+      find: [new Error('hint provided does not correspond to an existing index'), [articleDoc()]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(1), publishers(1)] }) });
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await getArticles({ sort: 'popular', countries: ['ZW'] });
+
+    expect(result.articles).toHaveLength(1);
+    expect(articles.findCalls[1].hint).toBe('status_1_datePublished_-1');
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('does not turn a timeout into a second, slower read', async () => {
+    const articles = collectionStub({ find: [new Error('operation exceeded time limit')] });
+    useDb({ articles, feedSources: collectionStub({ find: [publishers(1)] }) });
+
+    await expect(getArticles({ sort: 'popular', countries: ['ZW'] })).rejects.toThrow('operation exceeded time limit');
+    expect(articles.findCalls).toHaveLength(1);
+  });
+});
+
 // ───────────────────────────────────────────────────────────────────────────
 // Single-article reads
 // ───────────────────────────────────────────────────────────────────────────
@@ -614,62 +790,115 @@ describe('getArticleById / getArticleBySlug', () => {
 // ───────────────────────────────────────────────────────────────────────────
 
 describe('getRelatedArticles', () => {
+  const NOW = Date.now();
+  const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000);
+  /** A full list of `n` articles on one tag, one every `everyHours`. */
+  const stream = (prefix: string, tag: string, everyHours: number, n = RELATED_PER_TAG) =>
+    Array.from({ length: n }, (_, i) => ({
+      _id: `${prefix}${i}`,
+      headline: `${prefix} story ${i}`,
+      datePublished: hoursAgo(i * everyHours),
+      engagement: { tags: [tag], interest_categories: [] as string[] },
+    }));
+
   it('returns an empty list when the seed article does not exist', async () => {
     useDb({ articles: collectionStub({ findOne: [null] }) });
     expect(await getRelatedArticles('gone')).toEqual([]);
   });
 
-  it('uses Atlas Vector Search when the article carries an embedding, excluding itself', async () => {
+  it('never runs a vector search: the index outgrew the cluster and timed out ~200 times an hour', async () => {
     const articles = collectionStub({
-      findOne: [articleDoc({ embedding: [0.1, 0.2] })],
-      aggregate: [[articleDoc({ _id: 'a2' })]],
+      findOne: [articleDoc({ embedding: [0.1, 0.2], engagement: { tags: ['cyclone'] } })],
+      find: [[{ ...articleDoc({ _id: 'a2', headline: 'Second' }), engagement: { tags: ['cyclone'] } }]],
     });
     useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
-    const related = await getRelatedArticles('a1', 3);
+    const related = await getRelatedArticles('a1', 1);
 
-    const pipeline = articles.aggregateCalls[0].pipeline as Array<Record<string, never>>;
-    expect(pipeline[0]).toHaveProperty('$vectorSearch');
-    // Self-exclusion: without it the "related" rail leads with the article the
-    // reader is already on.
-    expect(pipeline).toContainEqual({ $match: { _id: { $ne: 'a1' } } });
-    expect(pipeline).toContainEqual({ $project: LIST_PROJECTION });
+    expect(articles.aggregate).not.toHaveBeenCalled();
+    expect(articles.findCalls[0].projection).not.toHaveProperty('embedding');
     expect(related.map((a) => a.id)).toEqual(['a2']);
   });
 
-  it('never filters inside $vectorSearch, and gates after it (the ~2k failures of 2026-10-02)', async () => {
-    // `moderationStatus` is not a filter field of `articles_vector_search`, so a
-    // filter naming it rejects the whole stage and the rail comes back empty.
+  it('reads each tag and the first category newest first, from a named index, under a short limit', async () => {
     const articles = collectionStub({
-      findOne: [articleDoc({ embedding: [0.1, 0.2] })],
-      aggregate: [[]],
+      findOne: [
+        articleDoc({ engagement: { tags: ['cyclone', 'manicaland', 'cyclone', { slug: 'x' }], interest_categories: ['weather', 'news'] } }),
+      ],
+      find: [[]],
     });
     useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
 
     await getRelatedArticles('a1', 3);
 
-    const { pipeline, options } = articles.aggregateCalls[0] as {
-      pipeline: Array<Record<string, Record<string, unknown>>>
-      options: { maxTimeMS?: number }
-    };
-    expect(pipeline[0].$vectorSearch).not.toHaveProperty('filter');
-    expect(pipeline[0].$vectorSearch.limit).toBe(13);
-    expect(pipeline).toContainEqual({
-      $match: { status: { $ne: 'rejected' }, moderationStatus: { $ne: 'removed' } },
+    const reads = articles.findCalls.slice(1, 4);
+    expect(reads.map((r) => r.hint)).toEqual([TAG_FEED_INDEX, TAG_FEED_INDEX, CATEGORY_FEED_INDEX]);
+    expect(reads[0].filter).toEqual({
+      'engagement.tags': 'cyclone',
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
     });
-    expect(options.maxTimeMS).toBeGreaterThan(0);
+    expect(reads[1].filter).toMatchObject({ 'engagement.tags': 'manicaland' });
+    expect(reads[2].filter).toMatchObject({ 'engagement.interest_categories': 'weather' });
+    for (const r of reads) {
+      expect(r.sort).toEqual({ datePublished: -1 });
+      expect(r.limit).toBe(RELATED_PER_TAG);
+      expect(r.maxTimeMS).toBe(RELATED_MAX_TIME_MS);
+    }
+    expect(RELATED_MAX_TIME_MS).toBeLessThanOrEqual(3000);
   });
 
-  it('reads only the three seed fields it needs, not the whole ~25 KB document', async () => {
-    const articles = collectionStub({ findOne: [null] });
-    useDb({ articles });
-    await getRelatedArticles('a1');
-    expect(articles.findCalls[0].projection).toEqual({ embedding: 1, feedSourceId: 1, articleSection: 1 });
+  it('bounds the number of reads however many tags an article carries', async () => {
+    const articles = collectionStub({
+      findOne: [articleDoc({ engagement: { tags: Array.from({ length: 40 }, (_, i) => `t${i}`) } })],
+      find: [[]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
+    await getRelatedArticles('a1', 3);
+    expect(articles.findCalls.filter((c) => c.hint === TAG_FEED_INDEX)).toHaveLength(8);
   });
 
-  it('falls back to same-source, same-section recency when there is no embedding', async () => {
-    // An un-enriched article has no embedding, and un-enriched is the common
-    // case for anything published in the last few minutes.
+  it('reads the winners as cards, in ranked order, without bodies or embedding', async () => {
+    const candidate = (id: string, h: number) => ({
+      ...articleDoc({ _id: id, headline: id, datePublished: hoursAgo(h) }),
+      engagement: { tags: ['cyclone'] },
+    });
+    const articles = collectionStub({
+      findOne: [articleDoc({ engagement: { tags: ['cyclone'] } })],
+      // The $in read answers in any order; the rail keeps the ranking.
+      find: [[candidate('new', 1), candidate('old', 5)], [candidate('old', 5), candidate('new', 1)]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    const related = await getRelatedArticles('a1', 2);
+
+    expect(articles.findCalls[2].filter).toEqual({ _id: { $in: ['new', 'old'] } });
+    expect(articles.findCalls[2].projection).toEqual(LIST_PROJECTION);
+    expect(related.map((a) => a.id)).toEqual(['new', 'old']);
+  });
+
+  it('a failed tag read is logged and the publisher fills the rail, rather than losing it', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const articles = collectionStub({
+      findOne: [articleDoc({ engagement: { tags: ['cyclone'] } })],
+      find: [new Error('hint provided does not correspond to an existing index'), [articleDoc({ _id: 'a3' })]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    const related = await getRelatedArticles('a1', 3);
+
+    expect(related.map((a) => a.id)).toEqual(['a3']);
+    expect(articles.findCalls[2].hint).toBeUndefined();
+    // The id is reader-supplied, so it goes in as data, never in the format string.
+    expect(quiet).toHaveBeenCalledWith(
+      '[articles] related reads failed',
+      { articleId: 'a1', failed: 1 },
+      expect.any(Error),
+    );
+    quiet.mockRestore();
+  });
+
+  it('an article enrichment has not reached gets its publisher, same section, newest first', async () => {
     const articles = collectionStub({
       findOne: [articleDoc({ articleSection: 'Business' })],
       find: [[articleDoc({ _id: 'a3' })]],
@@ -678,41 +907,73 @@ describe('getRelatedArticles', () => {
 
     await getRelatedArticles('a1', 4);
 
-    expect(articles.aggregate).not.toHaveBeenCalled();
-    expect(articles.findCalls[1].filter).toMatchObject({
-      _id: { $ne: 'a1' },
+    // Visibility as equality lists, not `$ne`: a range before the date sort made
+    // this read fetch 823 whole articles to return six (1.8 s).
+    expect(articles.findCalls[1].filter).toEqual({
+      _id: { $nin: ['a1'] },
       feedSourceId: 'src-1',
       articleSection: 'Business',
-    });
-    expect(articles.findCalls[1].limit).toBe(4);
-  });
-
-  it('writes visibility as the live values so the section index serves the sort', async () => {
-    // `$ne` is a range the planner cannot put before the datePublished sort; on
-    // the live cluster it walked the feed index and fetched 823 whole articles to
-    // return six (1.8 s). As equality lists the section/source index answers in
-    // date order (9 keys, 34 ms). Same rows: these are every visible value.
-    const articles = collectionStub({
-      findOne: [articleDoc({ articleSection: 'Business' })],
-      find: [[]],
-    });
-    useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
-
-    await getRelatedArticles('a1', 4);
-
-    expect(articles.findCalls[1].filter).toMatchObject({
       status: { $in: ['approved', 'pending'] },
       moderationStatus: { $in: ['active', 'flagged'] },
     });
+    expect(articles.findCalls[1].limit).toBe(4);
   });
 
   it('omits the section constraint when the article has none', async () => {
     const articles = collectionStub({ findOne: [articleDoc()], find: [[]] });
     useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
-
     await getRelatedArticles('a1');
-
     expect(articles.findCalls[1].filter).not.toHaveProperty('articleSection');
+  });
+
+  describe('rankRelated', () => {
+    const seed = { _id: 'a1', headline: 'Seed' };
+
+    it('puts a tag that names the story above one every publisher uses, even when it is older', () => {
+      const news = stream('news', 'news', 0.05);
+      const glazer = stream('glazer', 'avram-glazer', 24 * 9);
+      const ids = rankRelated(
+        seed,
+        [{ tag: 'news', articles: news }, { tag: 'avram-glazer', articles: glazer }],
+        null,
+        3,
+        NOW,
+      );
+      expect(ids).toEqual(['glazer0', 'glazer1', 'glazer2']);
+    });
+
+    it('fills with the shared category before a tag every publisher uses', () => {
+      const news = stream('news', 'news', 0.05);
+      const football = stream('foot', 'x', 0.1).map((c) => ({
+        ...c,
+        engagement: { tags: [], interest_categories: ['football'] },
+      }));
+      const ids = rankRelated(seed, [{ tag: 'news', articles: news }], { slug: 'football', articles: football }, 2, NOW);
+      expect(ids).toEqual(['foot0', 'foot1']);
+    });
+
+    it('adds up the tags two stories share', () => {
+      const club = stream('club', 'manchester-united', 2);
+      club[5].engagement.tags = ['manchester-united', 'premier-league'];
+      const league = [club[5], ...stream('league', 'premier-league', 2)].slice(0, RELATED_PER_TAG);
+      const ids = rankRelated(
+        seed,
+        [{ tag: 'manchester-united', articles: club }, { tag: 'premier-league', articles: league }],
+        null,
+        1,
+        NOW,
+      );
+      expect(ids).toEqual(['club5']);
+    });
+
+    it('leaves out the article itself and repeats of one headline', () => {
+      const wire = stream('wire', 'opec', 30, 4);
+      wire[0]._id = 'a1';
+      wire[1].headline = ' SEED ';
+      wire[2].headline = 'Oil falls';
+      wire[3].headline = 'Oil Falls';
+      expect(rankRelated(seed, [{ tag: 'opec', articles: wire }], null, 3, NOW)).toEqual(['wire2']);
+    });
   });
 });
 
@@ -928,33 +1189,70 @@ describe('getSavedArticles', () => {
 // Topic timeline
 // ───────────────────────────────────────────────────────────────────────────
 
+describe('topicSpellings', () => {
+  it('covers the cases feeds write a tag in, spaced and hyphenated', () => {
+    // Seen on the live corpus: "Top stories", "Local News", "Moyen-Orient".
+    expect(topicSpellings('top-stories')).toEqual([
+      'top-stories', 'Top-stories', 'Top-Stories', 'TOP-STORIES',
+      'top stories', 'Top stories', 'Top Stories', 'TOP STORIES',
+    ]);
+  });
+
+  it('says a one-word topic once per case', () => {
+    expect(topicSpellings('news')).toEqual(['news', 'News', 'NEWS']);
+  });
+
+  it('does not start a new word after an accented letter', () => {
+    expect(topicSpellings('amériques')).toEqual(['amériques', 'Amériques', 'AMÉRIQUES']);
+  });
+});
+
 describe('getTopicTimeline', () => {
-  it('matches a slug across every enrichment surface, in slug and spaced-name form', async () => {
-    // Enrichment writes tags as bare slugs on some articles and {slug, name}
-    // objects on others, and the same topic reaches an article via tags, AI
-    // categories or raw keywords. Matching only one surface empties the
-    // developing-story timeline for most topics.
-    const articles = collectionStub({ find: [[articleDoc()]], count: 12 });
+  it('reads tags and categories as two exact matches, each on its own index', async () => {
+    // One `$or` over the two fields cannot stream in date order: the planner
+    // folds the spellings into one scan and fetches every match to sort it.
+    const articles = collectionStub({ find: [[articleDoc()], []] });
     useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
     const result = await getTopicTimeline('zimbabwe-elections');
 
-    const filter = articles.findCalls[0].filter as { $or: Array<Record<string, unknown>> };
-    const paths = filter.$or.map((clause) => Object.keys(clause)[0]);
-    expect(paths).toEqual([
-      'engagement.tags',
-      'engagement.tags.slug',
-      'engagement.tags.name',
-      'engagement.interest_categories',
-      'aiKeywords',
-    ]);
-    // The hyphenated slug and its spaced name form are both accepted.
-    expect((filter.$or[0] as { 'engagement.tags': { $in: RegExp[] } })['engagement.tags'].$in).toEqual(
-      [/^zimbabwe-elections$/i, /^zimbabwe elections$/i]
-    );
+    expect(articles.findCalls).toHaveLength(2);
+    const [tags, categories] = articles.findCalls;
+    expect(tags.hint).toBe('tags_datePublished');
+    expect(tags.filter).toMatchObject({
+      'engagement.tags': { $in: topicSpellings('zimbabwe-elections') },
+      status: { $ne: 'rejected' },
+      moderationStatus: { $ne: 'removed' },
+    });
+    expect(categories.hint).toBe('interestCategories_status_moderation_datePublished');
+    expect(categories.filter).toMatchObject({
+      'engagement.interest_categories': 'zimbabwe-elections',
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
+    });
+    for (const call of [tags, categories]) {
+      expect(call.filter).not.toHaveProperty('$or');
+      expect(call.filter).toHaveProperty('datePublished.$gte');
+      expect(call.sort).toEqual({ datePublished: -1 });
+      expect(call.projection).toEqual(LIST_PROJECTION);
+    }
     // The total is what was read, not a second pass over the window.
     expect(result.total).toBe(1);
     expect(result.capped).toBe(false);
+  });
+
+  it('merges the two reads newest first, and lists an article found both ways once', async () => {
+    const day = (id: string, d: number) =>
+      articleDoc({ _id: id, datePublished: new Date(Date.UTC(2026, 8, d)) });
+    const articles = collectionStub({
+      find: [[day('both', 5), day('tag-only', 2)], [day('category-only', 7), day('both', 5)]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    const result = await getTopicTimeline('health');
+
+    expect(result.articles.map((a) => a.id)).toEqual(['category-only', 'both', 'tag-only']);
+    expect(result.total).toBe(3);
   });
 
   it('caps the window and never counts, so one topic page cannot scan the corpus', async () => {
@@ -963,27 +1261,37 @@ describe('getTopicTimeline', () => {
 
     await getTopicTimeline('drought', { days: 9999, limit: 9999 });
 
-    expect(articles.findCalls[0].limit).toBe(100); // MAX_LIMIT
+    for (const call of articles.findCalls) expect(call.limit).toBe(100); // MAX_LIMIT
     // A count over the window fetched every article in it, bodies included,
     // to print one number (2026-12-11).
     expect(articles.countDocuments).not.toHaveBeenCalled();
   });
 
-  it('hints the newest-first index, so the planner does not race candidates', async () => {
-    // Unhinted, this read was the largest error group on Vercel: "error while
-    // multiplanner was selecting best plan", and a bare explain of it did not
-    // return in 60s on the live cluster (2026-12-11).
-    const articles = collectionStub({ find: [[articleDoc()]] });
+  it('walks the date index until the tag index has been built', async () => {
+    // Deploying before the index exists must leave topic pages as they were.
+    const articles = collectionStub({
+      find: [
+        new Error('hint provided does not correspond to an existing index'),
+        [],
+        [articleDoc()],
+      ],
+    });
     useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    await getTopicTimeline('zimbabwe-elections');
+    const result = await getTopicTimeline('drought');
 
-    expect(articles.findCalls[0].hint).toBe('status_1_datePublished_-1');
+    expect(result.total).toBe(1);
+    expect(articles.findCalls[2].hint).toBe('status_1_datePublished_-1');
+    expect(articles.findCalls[2].filter).toHaveProperty(['engagement.tags']);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it('says the total is a floor when the read stopped at its limit', async () => {
     const full = Array.from({ length: 3 }, (_, i) => articleDoc({ _id: `a-${i}` }));
-    const articles = collectionStub({ find: [full] });
+    const more = Array.from({ length: 3 }, (_, i) => articleDoc({ _id: `b-${i}` }));
+    const articles = collectionStub({ find: [full, more] });
     useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
 
     const result = await getTopicTimeline('drought', { limit: 3 });
@@ -992,16 +1300,15 @@ describe('getTopicTimeline', () => {
     expect(result.capped).toBe(true);
   });
 
-  it('escapes a hostile slug before it becomes a regex', async () => {
-    const articles = collectionStub({ find: [[]], count: 0 });
+  it('matches a hostile slug literally, never as a pattern', async () => {
+    const articles = collectionStub({ find: [[]] });
     useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
 
     await getTopicTimeline('a.*b');
 
-    const filter = articles.findCalls[0].filter as {
-      $or: Array<{ 'engagement.tags.slug'?: RegExp }>;
-    };
-    expect(filter.$or[1]['engagement.tags.slug']?.source).toBe('^a\\.\\*b$');
+    const [tags, categories] = articles.findCalls.map((c) => c.filter as Record<string, unknown>);
+    expect(tags['engagement.tags']).toEqual({ $in: ['a.*b', 'A.*b', 'A.*B'] });
+    expect(categories['engagement.interest_categories']).toBe('a.*b');
   });
 });
 

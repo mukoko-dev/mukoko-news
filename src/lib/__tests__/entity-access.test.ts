@@ -198,12 +198,6 @@ describe('the two authorization systems stay unwired', () => {
     expect(roles).not.toMatch(/entity-access/);
   });
 
-  it('the admin gate takes no input from memberships', () => {
-    const layout = src('app/admin/layout.tsx');
-    expect(layout).not.toMatch(/mongodb\/entity/);
-    expect(layout).not.toMatch(/entity-access/);
-  });
-
   it('the entity capability model never produces a platform tier', () => {
     const access = src('lib/auth/entity-access.ts');
     expect(access).not.toMatch(/from '@\/lib\/auth\/roles'/);

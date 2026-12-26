@@ -4,7 +4,8 @@ import { unstable_cache } from 'next/cache'
 
 import {
   getAuthorProfile,
-  getBylineDirectory,
+  getBylineIdentity,
+  getBylineNames,
   type AuthorFacet,
   type AuthorProfile,
   type BylineIdentity,
@@ -12,15 +13,14 @@ import {
 import { getPublisherOrganizationMap } from '@/lib/mongodb/organizations'
 import { getSources } from '@/lib/mongodb/sources'
 import { authorSlug } from '@/lib/author-identity'
+import { gatewayEnabled } from '@/lib/nyuchi-api/client'
+import { getBylineSummary, summaryToProfile, type BylineSummary } from '@/lib/nyuchi-api/bylines'
 
 /**
- * How long the byline directory and the two name catalogues are reused.
+ * How long the byline names and the source-name catalogue are reused.
  *
- * An hour, matching the coverage read. The directory is one scan of the
- * article corpus — the same cost class as `getLiveCountries` — and it exists so
- * that EVERY author page shares that one scan instead of paying for a
- * per-request lookup. Running it per request is the failure mode this cache
- * exists to prevent, not a tuning question.
+ * An hour, matching the coverage read. The name list is one read shared by
+ * EVERY author page; what is specific to a byline is read per page.
  */
 const DIRECTORY_TTL_SECONDS = 3600
 
@@ -29,29 +29,28 @@ const TAG_CHIP_LIMIT = 12
 const CATEGORY_CHIP_LIMIT = 8
 
 /**
- * Thrown past `unstable_cache` when the directory read failed.
+ * Thrown when a byline read failed, so that a failure is never an empty answer.
  *
- * This is the whole reason the cached function is a wrapper rather than
- * `getBylineDirectory` itself. `unstable_cache` memoises a RESOLVED value for
- * the full hour and stores nothing for a rejection — so returning the failed
- * read's empty list here would pin "this platform has no bylines" in front of
- * every author page until the TTL expired, turning one 15-second timeout into a
- * one-hour outage. Rejecting keeps the failure to the request that hit it.
+ * `unstable_cache` memoises a RESOLVED value for the full hour and stores
+ * nothing for a rejection. Returning the failed read's empty list from the
+ * cached function would pin "this platform has no bylines" in front of every
+ * author page until the TTL expired; rejecting keeps the failure to the request
+ * that hit it.
  */
-class DirectoryUnavailableError extends Error {
-  constructor() {
-    super('byline directory read failed')
-    this.name = 'DirectoryUnavailableError'
+class BylineReadError extends Error {
+  constructor(read: string) {
+    super(`byline ${read} read failed`)
+    this.name = 'BylineReadError'
   }
 }
 
-const loadDirectory = unstable_cache(
-  async (): Promise<BylineIdentity[]> => {
-    const { ok, bylines } = await getBylineDirectory()
-    if (!ok) throw new DirectoryUnavailableError()
-    return bylines
+const loadBylineNames = unstable_cache(
+  async (): Promise<string[]> => {
+    const { ok, names } = await getBylineNames()
+    if (!ok) throw new BylineReadError('names')
+    return names
   },
-  ['byline-directory'],
+  ['byline-names'],
   { revalidate: DIRECTORY_TTL_SECONDS, tags: ['authors'] }
 )
 
@@ -161,22 +160,25 @@ export type AuthorPageResult =
 /**
  * Find the byline a URL slug refers to.
  *
- * `undefined` means the directory was read and does not carry this slug. A
- * failed read does not reach here at all — it rejects out of `loadDirectory`.
+ * `undefined` means we looked and nothing visible is filed under this slug. A
+ * failed read does not return at all: it throws.
  */
 async function findIdentity(slug: string): Promise<BylineIdentity | undefined> {
   const wanted = authorSlug(slug)
   if (!wanted) return undefined
-  return (await loadDirectory()).find((entry) => entry.slug === wanted)
+  const variants = (await loadBylineNames()).filter((name) => authorSlug(name) === wanted)
+  const { ok, identity } = await getBylineIdentity(wanted, variants)
+  if (!ok) throw new BylineReadError('identity')
+  return identity
 }
 
 /**
  * The author page, or why there is not one.
  *
  * ⚠️ This used to return `AuthorPage | null`, and the null was load-bearing in
- * two incompatible ways at once: "this URL names nobody" AND "the directory
+ * two incompatible ways at once: "this URL names nobody" AND "the byline
  * read failed, so we have no idea". The page turned both into `notFound()`, so
- * for as long as the unindexed directory `$group` was timing out, every byline
+ * for as long as that read was timing out, every byline
  * on the platform answered 'Byline not found' — an outage rendered as a
  * statement about named journalists. The two are separated here, at the only
  * place that can still tell them apart.
@@ -191,11 +193,111 @@ export async function getAuthorPageAction(
   slug: string,
   newsroomSlug?: string
 ): Promise<AuthorPageResult> {
+  if (gatewayEnabled()) {
+    const stored = await fromSummary(slug, newsroomSlug)
+    if (stored) return stored
+  }
+  return fromArticles(slug, newsroomSlug)
+}
+
+/**
+ * The page from the byline's stored summary on the Servers API, or `null` when
+ * it has none yet.
+ *
+ * One point read replaces the whole-year count. The rules about which URLs
+ * exist are the same as `fromArticles`: a person has one address, a desk is
+ * answered only scoped to a masthead it filed to.
+ *
+ * `null` (no summary yet) falls back to counting the articles, which is how
+ * every page worked before. That only happens while the summaries are first
+ * filling in, and for a byline classified in the last few minutes. A failed
+ * read is `unavailable`, never a fall back: moving the load onto MongoDB when
+ * the API is struggling is the outage pattern `nyuchi-api/client.ts` describes.
+ */
+async function fromSummary(slug: string, newsroomSlug?: string): Promise<AuthorPageResult | null> {
+  const wanted = authorSlug(slug)
+  if (!wanted) return { status: 'not-found' }
+  try {
+    let summary: BylineSummary | undefined
+    let newsroom: { id: string; name: string } | undefined
+    const organizations = await getPublisherOrganizationMap()
+    if (newsroomSlug) {
+      const mast = authorSlug(newsroomSlug)
+      // Mastheads are named, not addressed by id, in the URL. Two organisations
+      // can fold to one slug, so each is tried; the summary exists only for the
+      // one(s) this desk actually filed to.
+      for (const [id, org] of organizations.entries()) {
+        if (authorSlug(org.name) !== mast) continue
+        const found = await getBylineSummary(wanted, id)
+        if (found.status === 'ok') {
+          summary = found.summary
+          newsroom = { id, name: org.name }
+          break
+        }
+      }
+    } else {
+      const found = await getBylineSummary(wanted)
+      if (found.status === 'ok') summary = found.summary
+    }
+    if (!summary) return null
+    // A summary with nothing in the window is a real nothing, as an identity
+    // with no visible articles is in `fromArticles`.
+    if (summary.total === 0) return { status: 'not-found' }
+    const desk = summary.kind === 'desk'
+    // A person's summary answers only its own address, a desk's only a scoped one.
+    if (desk !== Boolean(newsroom)) return { status: 'not-found' }
+
+    const profile = await summaryToProfile(summary)
+    return {
+      status: 'ok',
+      page: await assemble({
+        name: summary.variants[0] ?? wanted,
+        slug: wanted,
+        desk,
+        newsroom,
+        profile,
+        organizations,
+      }),
+    }
+  } catch (error) {
+    console.error('[authors.fromSummary]', error)
+    return { status: 'unavailable' }
+  }
+}
+
+async function assemble(parts: {
+  name: string
+  slug: string
+  desk: boolean
+  newsroom?: { id: string; name: string }
+  profile: AuthorProfile
+  organizations: Awaited<ReturnType<typeof getPublisherOrganizationMap>>
+}): Promise<AuthorPage> {
+  const { profile, organizations } = parts
+  const sourceNames = await loadSourceNames()
+  const newsroomNames = Object.fromEntries(
+    [...organizations.entries()].map(([id, org]) => [id, org.name])
+  )
+  return {
+    name: parts.name,
+    slug: parts.slug,
+    desk: parts.desk,
+    newsroom: parts.newsroom,
+    profile,
+    sources: label(profile.sources, sourceNames),
+    newsrooms: label(profile.newsrooms, newsroomNames),
+    tags: foldTopics(profile.tags, TAG_CHIP_LIMIT),
+    categories: foldTopics(profile.categories, CATEGORY_CHIP_LIMIT),
+  }
+}
+
+/** The page counted from the byline's articles: the path before the stored summaries. */
+async function fromArticles(slug: string, newsroomSlug?: string): Promise<AuthorPageResult> {
   let identity: BylineIdentity | undefined
   try {
     identity = await findIdentity(slug)
   } catch (error) {
-    // Deliberately not narrowed to `DirectoryUnavailableError`: an identity
+    // Deliberately not narrowed to `BylineReadError`: an identity
     // check across the `unstable_cache` boundary is not something to stake a
     // reader's 404 on, and anything else thrown from here is a bug whose honest
     // response is the same 5xx. What must never happen is falling through to
@@ -233,23 +335,15 @@ export async function getAuthorPageAction(
     newsroomIds: newsroom ? [newsroom.id] : undefined,
   })
 
-  const sourceNames = await loadSourceNames()
-  const newsroomNames = Object.fromEntries(
-    [...organizations.entries()].map(([id, org]) => [id, org.name])
-  )
-
   return {
     status: 'ok',
-    page: {
+    page: await assemble({
       name: identity.name,
       slug: identity.slug,
       desk: identity.desk,
       newsroom,
       profile,
-      sources: label(profile.sources, sourceNames),
-      newsrooms: label(profile.newsrooms, newsroomNames),
-      tags: foldTopics(profile.tags, TAG_CHIP_LIMIT),
-      categories: foldTopics(profile.categories, CATEGORY_CHIP_LIMIT),
-    },
+      organizations,
+    }),
   }
 }

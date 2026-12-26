@@ -34,7 +34,6 @@ import {
   updatePersonByWorkosId,
   type MyProfile,
 } from '@/lib/mongodb/identity'
-import { MAX_LIST_ENTRIES } from '@/lib/safety'
 
 /**
  * A display name, not free text. Bounded because it is rendered in the header
@@ -46,13 +45,6 @@ const nameSchema = z
   .transform((v) => v.replace(/[\u0000-\u001F\u007F]/g, '').trim())
   .refine((v) => v.length <= 60)
 
-/** Category slugs, matching what `interests` already holds (`ai-machine-learning`). */
-const interestSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
-
 export type ProfileResult = { ok: true } | { ok: false; error: string }
 
 /** The signed-in user's profile, or null when there is no session. */
@@ -63,10 +55,12 @@ export async function getMyProfileAction(): Promise<MyProfile | null> {
   const person = await getPersonByWorkosId(user.id)
   // Fall back to the session claims per-field: a person record that has not yet
   // been filled in by the webhook should still render a name, not a blank page.
+  // A saved whole name is complete: beside a single name the person chose, the
+  // session would only add a surname they don't use.
   return {
     ...person,
-    givenName: person.givenName ?? user.firstName ?? null,
-    familyName: person.familyName ?? user.lastName ?? null,
+    givenName: person.givenName ?? (person.name ? null : (user.firstName ?? null)),
+    familyName: person.familyName ?? (person.name ? null : (user.lastName ?? null)),
     picture: person.picture ?? user.profilePictureUrl ?? null,
   }
 }
@@ -78,19 +72,26 @@ export async function getMyProfileAction(): Promise<MyProfile | null> {
  * session, so this cannot be pointed at another account by a crafted request.
  */
 export async function updateProfileAction(input: {
-  firstName: string
-  lastName: string
+  name: string;
 }): Promise<ProfileResult> {
   const { user } = await withAuth()
   if (!user) return { ok: false, error: 'Sign in required' }
 
-  const first = nameSchema.safeParse(input?.firstName ?? '')
-  const last = nameSchema.safeParse(input?.lastName ?? '')
+  // One name on screen; the record and WorkOS keep it in two parts, split the
+  // same way in every Mukoko app.
+  const [given = "", ...rest] = String(input?.name ?? "")
+    .trim()
+    .split(/\s+/);
+  const first = nameSchema.safeParse(given);
+  const last = nameSchema.safeParse(rest.join(" "));
   if (!first.success || !last.success) {
-    return { ok: false, error: 'Names must be 60 characters or fewer.' }
+    return {
+      ok: false,
+      error: "A first or family name can have 60 letters at most.",
+    };
   }
   if (!first.data && !last.data) {
-    return { ok: false, error: 'Enter at least a first or last name.' }
+    return { ok: false, error: "Enter your name." };
   }
 
   // `name` is the joined display form the gateway's webhook also computes;
@@ -104,31 +105,10 @@ export async function updateProfileAction(input: {
     return { ok: false, error: 'Could not save your profile. Please try again.' }
   }
 
-  await mirrorNameToWorkOS(user.id, first.data, last.data)
-  revalidatePath('/profile')
-  return { ok: true }
-}
-
-/** Replace the signed-in user's interest categories. */
-export async function updateInterestsAction(interests: unknown): Promise<ProfileResult> {
-  const { user } = await withAuth()
-  if (!user) return { ok: false, error: 'Sign in required' }
-
-  const list = Array.isArray(interests) ? interests : []
-  const clean = Array.from(
-    new Set(
-      list.flatMap((value) => {
-        const parsed = interestSchema.safeParse(value)
-        return parsed.success ? [parsed.data] : []
-      })
-    )
-  ).slice(0, MAX_LIST_ENTRIES)
-
-  const written = await updatePersonByWorkosId(user.id, { interests: clean })
-  if (!written) return { ok: false, error: 'Could not save your interests.' }
-
-  revalidatePath('/profile')
-  return { ok: true }
+  await mirrorNameToWorkOS(user.id, first.data, last.data);
+  revalidatePath("/profile");
+  revalidatePath("/settings");
+  return { ok: true };
 }
 
 /**

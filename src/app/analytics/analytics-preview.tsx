@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BarChart3, Building2, Globe2, Lock, Tags } from "lucide-react";
+import { BarChart3, Building2, Globe2, Lock, Tag } from "@/lib/icons";
 
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import type { CorpusPreview } from "@/lib/mongodb/analytics";
@@ -213,7 +213,7 @@ export default function AnalyticsPreview({
                   }))}
                 />
               </Panel>
-              <Panel title="Topics" icon={Tags}>
+              <Panel title="Topics" icon={Tag}>
                 <Bars
                   rows={
                     preview.byKeyword?.map((k) => ({
@@ -224,7 +224,7 @@ export default function AnalyticsPreview({
                   }
                 />
               </Panel>
-              <Panel title="Categories" icon={Tags}>
+              <Panel title="Categories" icon={Tag}>
                 <Bars
                   rows={
                     preview.byCategory?.map((c) => ({

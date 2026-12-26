@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Search, ArrowRight, Newspaper, RefreshCw, WifiOff } from "lucide-react";
+import { Search, ArrowRight, Newspaper, RefreshCw, WifiOff } from "@/lib/icons";
 import { ArticleCard } from "@/components/article-card";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { DiscoverPageSkeleton } from "@/components/ui/discover-skeleton";
@@ -405,7 +405,8 @@ export default function DiscoverClient({
 function SourcesSection({ sources }: { sources: Source[] }) {
   const activeSources = useMemo(() => {
     return sources
-      .filter((s) => (s.article_count || 0) > 0)
+      // Hides sources known to have no articles; an unknown count is not zero.
+      .filter((s) => s.article_count !== 0)
       .sort((a, b) => (b.article_count || 0) - (a.article_count || 0));
   }, [sources]);
 
@@ -439,7 +440,9 @@ function SourcesSection({ sources }: { sources: Source[] }) {
                   {source.name}
                 </p>
                 <p className="text-xs text-text-tertiary">
-                  {country ? `${country.flag} ` : ""}{(source.article_count || 0).toLocaleString()} articles
+                  {country ? `${country.flag} ` : ""}
+                  {source.article_count !== undefined &&
+                    `${source.article_count.toLocaleString()} articles`}
                 </p>
               </div>
             </Link>

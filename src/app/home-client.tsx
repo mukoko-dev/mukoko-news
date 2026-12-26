@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, ChevronLeft, ChevronRight, Compass, RefreshCw, WifiOff, TrendingUp, Newspaper } from "lucide-react";
+import { Loader2, ChevronLeft, ChevronRight, Compass, RefreshCw, WifiOff, TrendingUp, Newspaper } from "@/lib/icons";
 import { CategoryChip } from "@/components/ui/category-chip";
 import { ArticleCard } from "@/components/article-card";
 import { HeroCard } from "@/components/hero-card";
@@ -483,10 +483,11 @@ export default function HomeClient({ initialFeed = null, initialCategories = nul
         style={{ top: headerOffset }}
       >
         <div className="flex gap-2 overflow-x-auto scrollbar-hide" style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}>
-          <CategoryChip label="Top Stories" active icon={<TrendingUp className="w-3.5 h-3.5" />} onClick={() => document.getElementById('top-stories')?.scrollIntoView({ behavior: 'smooth' })} />
+          {/* In the order the sections come in. */}
           {selectedCategories.length > 0 && (
-            <CategoryChip label="Your News" icon={<Newspaper className="w-3.5 h-3.5" />} onClick={() => document.getElementById('your-news')?.scrollIntoView({ behavior: 'smooth' })} />
+            <CategoryChip label="Your News" active icon={<Newspaper className="w-3.5 h-3.5" />} onClick={() => document.getElementById('your-news')?.scrollIntoView({ behavior: 'smooth' })} />
           )}
+          <CategoryChip label="Top Stories" active={selectedCategories.length === 0} icon={<TrendingUp className="w-3.5 h-3.5" />} onClick={() => document.getElementById('top-stories')?.scrollIntoView({ behavior: 'smooth' })} />
           {allCategories.map((category) => {
             // Scroll to the on-page section if this category is present in the feed;
             // otherwise open the full category view in Discover.
@@ -536,6 +537,30 @@ export default function HomeClient({ initialFeed = null, initialCategories = nul
                 {notice}
               </p>
             )}
+            {/* YOUR NEWS - Based on preferred categories. First on the page: a reader who
+                picked interests asked for these stories ahead of everyone's. */}
+            {yourNews.length > 0 && selectedCategories.length > 0 && (
+              <ErrorBoundary fallback={<div className="p-4 rounded-lg bg-surface text-center text-text-secondary">Your news unavailable</div>}>
+                <section id="your-news" aria-labelledby="your-news-heading" className="scroll-mt-32">
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-2">
+                      <Newspaper className="w-5 h-5 text-secondary" aria-hidden="true" />
+                      <h2 id="your-news-heading" className="text-lg font-bold">Your News</h2>
+                    </div>
+                    <span className="text-sm text-text-tertiary">
+                      Based on your interests
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {yourNews.slice(0, 6).map((article, index) => (
+                      <ArticleCard key={article.id} article={article} index={index} />
+                    ))}
+                  </div>
+                </section>
+              </ErrorBoundary>
+            )}
+
             {/* TOP STORIES - Trending with story clustering */}
             {topStories.length > 0 && (
               <ErrorBoundary fallback={<div className="p-8 rounded-2xl bg-surface text-center text-text-secondary">Top stories unavailable</div>}>
@@ -582,29 +607,6 @@ export default function HomeClient({ initialFeed = null, initialCategories = nul
                       ))}
                     </div>
                   )}
-                </section>
-              </ErrorBoundary>
-            )}
-
-            {/* YOUR NEWS - Based on preferred categories */}
-            {yourNews.length > 0 && selectedCategories.length > 0 && (
-              <ErrorBoundary fallback={<div className="p-4 rounded-lg bg-surface text-center text-text-secondary">Your news unavailable</div>}>
-                <section id="your-news" aria-labelledby="your-news-heading" className="scroll-mt-32">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-2">
-                      <Newspaper className="w-5 h-5 text-secondary" aria-hidden="true" />
-                      <h2 id="your-news-heading" className="text-lg font-bold">Your News</h2>
-                    </div>
-                    <span className="text-sm text-text-tertiary">
-                      Based on your interests
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {yourNews.slice(0, 6).map((article, index) => (
-                      <ArticleCard key={article.id} article={article} index={index} />
-                    ))}
-                  </div>
                 </section>
               </ErrorBoundary>
             )}

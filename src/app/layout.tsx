@@ -3,6 +3,7 @@ import { Noto_Serif, Noto_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/theme-provider';
 import { PreferencesProvider } from '@/contexts/preferences-context';
+import { AccountInterestsProvider } from '@/components/account-interests';
 import { Header } from '@/components/layout/header';
 import { Footer } from '@/components/layout/footer';
 import { BottomNav } from '@/components/layout/bottom-nav';
@@ -194,6 +195,7 @@ export default async function RootLayout({
         <CoverageProvider value={coverage}>
         <ThemeProvider defaultTheme="system" storageKey="mukoko-news-theme">
           <PreferencesProvider>
+          <AccountInterestsProvider>
             {/* Skip link: the header carries the brand, primary nav, search and
                 the account control, so without this a keyboard or switch user
                 re-traverses all of it on every page (WCAG 2.4.1). Visually
@@ -260,6 +262,7 @@ export default async function RootLayout({
 
             {/* WebMCP: exposes search/headlines/open-article tools to in-page agents */}
             <WebMcpProvider />
+          </AccountInterestsProvider>
           </PreferencesProvider>
         </ThemeProvider>
         </CoverageProvider>

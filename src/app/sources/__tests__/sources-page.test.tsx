@@ -440,3 +440,17 @@ describe("source directory filters: country, newsroom, author", () => {
     expect(rowNames()).not.toContain("Daily Nation");
   });
 });
+
+describe("when the article counts are unavailable", () => {
+  it("lists the sources without claiming they have no articles", async () => {
+    mockGetSourcesAction.mockResolvedValue([
+      { id: "src-1", name: "Daily Maverick", url: "https://example.org/rss", country_id: "ZA" },
+    ]);
+    mockGetSourceAuthorsAction.mockResolvedValue([]);
+    render(<SourcesPage />);
+    expect(await screen.findByText("Daily Maverick")).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText("Total Articles")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("No articles collected yet")).not.toBeInTheDocument();
+  });
+});

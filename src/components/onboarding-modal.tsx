@@ -1,25 +1,22 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { X, Loader2, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { X, Sparkles } from "@/lib/icons";
 import { usePreferences } from "@/contexts/preferences-context";
 import { useLegal } from "@/contexts/legal-context";
-import { getCategoryEmoji } from "@/lib/constants";
 import { STATIC_COUNTRIES, type CountryOption } from "@/lib/countries";
-import { type Category } from "@/lib/api";
-import { getCategoriesAction, getTopCountriesAction, getCountriesAction } from "@/lib/actions/feed";
+import { profileHref } from "@/lib/identity-links";
+import { getTopCountriesAction, getCountriesAction } from "@/lib/actions/feed";
 
 // Number of quick-pick items to show
 const QUICK_COUNTRIES_COUNT = 6;
-const QUICK_CATEGORIES_COUNT = 6;
 
 export function OnboardingModal() {
   const {
     showOnboarding,
     selectedCountries,
     toggleCountry,
-    selectedCategories,
-    toggleCategory,
     completeOnboarding,
   } = usePreferences();
 
@@ -31,8 +28,6 @@ export function OnboardingModal() {
   const { resolved: legalResolved, accepted: legalAccepted } = useLegal();
   const blockedByTerms = !legalResolved || !legalAccepted;
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
   // Country codes ranked by what the corpus is actually publishing. Null until
   // the read answers, so the fallback below is used for that first paint.
   const [coveredCodes, setCoveredCodes] = useState<string[] | null>(null);
@@ -41,15 +36,6 @@ export function OnboardingModal() {
   useEffect(() => {
     if (!showOnboarding || blockedByTerms) return;
     let active = true;
-
-    getCategoriesAction()
-      .then((cats) => {
-        if (active) setCategories(cats);
-      })
-      .catch((error) => console.error("Failed to load categories:", error))
-      .finally(() => {
-        if (active) setLoading(false);
-      });
 
     getTopCountriesAction(QUICK_COUNTRIES_COUNT)
       .then((rows) => {
@@ -99,7 +85,6 @@ export function OnboardingModal() {
           .map((code) => countries.find((c) => c.code === code))
           .filter((c): c is CountryOption => !!c)
       : countries.slice(0, QUICK_COUNTRIES_COUNT);
-  const quickCategories = categories.slice(0, QUICK_CATEGORIES_COUNT);
 
   return (
     <div
@@ -163,48 +148,23 @@ export function OnboardingModal() {
           </div>
         </div>
 
-        {/* Category selection */}
-        <div className="px-6 pb-4">
-          <p className="text-text-tertiary text-xs mb-2 font-medium" id="category-label">Topics you like</p>
-          {loading ? (
-            <div className="flex items-center justify-center py-4" role="status">
-              <Loader2 className="w-5 h-5 text-primary animate-spin" aria-label="Loading categories" />
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2 justify-center" role="group" aria-labelledby="category-label">
-              {quickCategories.map((category) => {
-                const isSelected = selectedCategories.includes(category.id);
-                return (
-                  <button
-                    key={category.id}
-                    onClick={() => toggleCategory(category.id)}
-                    className={`px-3 py-1.5 rounded-full text-sm font-medium transition-all ${
-                      isSelected
-                        ? "bg-primary text-on-primary"
-                        : "bg-elevated text-foreground hover:bg-muted"
-                    }`}
-                    aria-pressed={isSelected}
-                  >
-                    {getCategoryEmoji(category.slug || category.name)} {category.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
         {/* Action */}
         <div className="p-6 pt-2">
           <button
             onClick={handleGetStarted}
             className="w-full py-3 px-6 rounded-xl bg-primary text-on-primary font-semibold hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
-            {selectedCategories.length > 0 || selectedCountries.length > 0
-              ? "Start Reading"
-              : "Show Me News"}
+            {selectedCountries.length > 0 ? "Start Reading" : "Show Me News"}
           </button>
           <p className="text-center text-text-tertiary text-xs mt-3">
-            Customize more in Discover
+            Choose your interests in{" "}
+            <Link
+              href={profileHref("interests")}
+              onClick={handleGetStarted}
+              className="underline underline-offset-4"
+            >
+              your profile
+            </Link>
           </p>
         </div>
       </div>

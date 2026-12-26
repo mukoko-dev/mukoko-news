@@ -37,7 +37,7 @@ This repo is the **Next.js frontend only**. It reads data directly from MongoDB 
 Browser → Vercel (Next.js) → MongoDB Atlas
 ```
 
-Admin mutations are the only exception — they are proxied through the gateway Worker (`src/lib/admin/gateway.ts`) using a WorkOS access token that is verified server-side.
+Reader source suggestions and the publisher pages are the exception — they go through the gateway Worker using a WorkOS access token that is verified server-side.
 
 ## Security Measures
 
@@ -46,7 +46,7 @@ Admin mutations are the only exception — they are proxied through the gateway 
 - Session stored in an encrypted HTTP-only cookie (`WORKOS_COOKIE_PASSWORD`)
 - `src/middleware.ts` refreshes the session on every request — no explicit redirect
 - `withAuth()` from `@workos-inc/authkit-nextjs` used in Server Components to read the session
-- Admin mutations verify the WorkOS access token via the gateway Worker's RBAC
+- Staff admin is a separate app, the Mukoko admin console, with its own gate
 
 ### Content Security
 
@@ -113,7 +113,7 @@ Before opening a PR that touches data handling or auth:
 - [ ] `safeCssUrl()` used for all `background-image: url()` values
 - [ ] No `dangerouslySetInnerHTML` without explicit sanitization
 - [ ] MongoDB queries use typed parameters — no string interpolation
-- [ ] Admin routes protected via `withAuth()` + role check
+- [ ] Private routes protected via `withAuth()` + role check
 
 ## Known Limitations
 

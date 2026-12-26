@@ -7,9 +7,8 @@ const mockFetch = vi.fn()
 const getRelatedArticles = vi.fn()
 
 function configure() {
-  vi.stubEnv('NYUCHI_API_URL', 'https://api.nyuchi.com')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', 'nyk_news')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', 'nys_secret')
+  vi.stubEnv('SERVERS_API_URL', 'https://api.nyuchiservers.com')
+  vi.stubEnv('SERVERS_API_KEY', 'nyk_news.nys_secret')
 }
 
 const DOC = {
@@ -24,9 +23,8 @@ const DOC = {
 beforeEach(() => {
   vi.resetModules()
   vi.stubGlobal('fetch', mockFetch)
-  vi.stubEnv('NYUCHI_API_URL', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', '')
+  vi.stubEnv('SERVERS_API_URL', '')
+  vi.stubEnv('SERVERS_API_KEY', '')
   vi.stubEnv('NEWS_DATA_SOURCE', '')
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -60,7 +58,7 @@ describe('getRelatedArticlesAction', () => {
     )
     const related = await (await action())('a1', 3)
     const [url, init] = mockFetch.mock.calls[0]
-    expect(url).toBe('https://api.nyuchi.com/v1/news/articles/a1/related?limit=3')
+    expect(url).toBe('https://api.nyuchiservers.com/v1/news/articles/a1/related?limit=3')
     expect(init.next).toEqual({ revalidate: 3600, tags: ['related', 'related:a1'] })
     expect(related.map((a) => a.id)).toEqual(['b1'])
     expect(getRelatedArticles).not.toHaveBeenCalled()

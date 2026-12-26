@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { ChevronRight, Home } from "lucide-react";
+import { ChevronRight, Home } from "@/lib/icons";
 import { BreadcrumbJsonLd } from "./json-ld";
 
 export interface BreadcrumbItem {

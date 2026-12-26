@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Clock, FileText, Radio, ShieldAlert, ShieldCheck, ExternalLink } from 'lucide-react';
+import { Clock, FileText, Radio, ShieldAlert, ShieldCheck, ExternalLink } from '@/lib/icons';
 import { useAuth } from '@workos-inc/authkit-nextjs/components';
 import type { Article } from '@/lib/api';
 import { getArticleProvenanceAction } from '@/lib/actions/article-metrics';

@@ -8,14 +8,14 @@
  *
  * | | source of truth | what it grants | gate |
  * | --- | --- | --- | --- |
- * | **Platform tiers** | the verified WorkOS access token | `/admin`, moderation | `src/lib/auth/roles.ts` |
+ * | **Platform tiers** | the verified WorkOS access token | staff reads, console link | `src/lib/auth/roles.ts` |
  * | **Entity capabilities** | `entity.memberships` in MongoDB | actions on ONE entity | this module |
  *
  * A membership can never produce a platform tier. That is not a convention
  * here, it is the type signature: nothing in this file returns, imports, or
  * can be widened into `Tier`, and `roles.ts` reads no database at all. The
  * `__tests__/entity-access.test.ts` suite asserts both directions, including
- * that the admin gate imports nothing from the entity or membership modules.
+ * that the tier resolver imports nothing from the entity or membership modules.
  *
  * ## Why the boundary is drawn here rather than trusted to good sense
  *

@@ -148,7 +148,7 @@ How did you test this? Screenshots for UI changes.
 - **JSON-LD**: always use `safeJsonLdStringify()` — never `JSON.stringify()` in `<script>` tags
 - **Image URLs**: validate with `isValidImageUrl()` before rendering user-provided URLs
 - **CSS URLs**: use `safeCssUrl()` for any `background-image: url()` values
-- **Admin mutations**: route through `src/lib/admin/gateway.ts` with WorkOS tokens — never bypass
+- **Staff admin**: belongs in the Mukoko admin console (`mukoko-dev/mukoko-events-admin`), not in this repo
 
 ### File Structure
 
@@ -162,7 +162,6 @@ src/
 └── lib/
     ├── actions/           # Server Actions
     ├── mongodb/           # MongoDB query helpers
-    ├── admin/             # Gateway proxy for admin mutations
     ├── auth/              # Auth utilities
     ├── api.ts             # Client-side fetch helper
     ├── constants.ts       # Countries, categories, URL helpers

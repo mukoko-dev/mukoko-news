@@ -17,9 +17,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 const mockFetch = vi.fn()
 
 function configure() {
-  vi.stubEnv('NYUCHI_API_URL', 'https://api.nyuchi.com/')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', 'nyk_news')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', 'nys_secret')
+  vi.stubEnv('SERVERS_API_URL', 'https://api.nyuchiservers.com/')
+  vi.stubEnv('SERVERS_API_KEY', 'nyk_news.nys_secret')
 }
 
 async function load() {
@@ -29,9 +28,8 @@ async function load() {
 beforeEach(() => {
   vi.resetModules()
   vi.stubGlobal('fetch', mockFetch)
-  vi.stubEnv('NYUCHI_API_URL', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', '')
+  vi.stubEnv('SERVERS_API_URL', '')
+  vi.stubEnv('SERVERS_API_KEY', '')
   vi.stubEnv('NEWS_DATA_SOURCE', '')
 })
 
@@ -117,10 +115,10 @@ describe('gatewayGet', () => {
     )
     expect(body.data).toEqual({ ok: 1 })
     const [url, init] = mockFetch.mock.calls[0]
-    expect(url).toBe('https://api.nyuchi.com/v1/news/analytics/corpus?q=fuel&country=ZW&country=NG&minQuality=0.5')
+    expect(url).toBe('https://api.nyuchiservers.com/v1/news/analytics/corpus?q=fuel&country=ZW&country=NG&minQuality=0.5')
     expect(url).not.toContain('nys_secret')
-    expect(init.headers['X-Client-Id']).toBe('nyk_news')
-    expect(init.headers['X-Client-Secret']).toBe('nys_secret')
+    expect(init.headers['x-nyuchi-internal-key']).toBe('nyk_news.nys_secret')
+    expect(init.headers['X-Client-Id']).toBeUndefined()
     expect(init.next).toEqual({ revalidate: 60, tags: ['x'] })
     expect(init.cache).toBeUndefined()
   })

@@ -12,6 +12,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: author pages read each byline's stored summary (2026-12-25)
+
+- **An author page is now one read of the byline's summary on the Servers API**, instead of counting the byline's whole year of articles on every page. On 2026-12-25 a crawler opened 79 author pages in two and a half hours, and each count fetched about 550 articles from MongoDB.
+- **Readers see the same page.** A byline with no summary yet is counted as before, and a failed read shows the page as unavailable rather than counting. The summaries come from nyuchi/nyuchi-servers-api#342 and fill in once it is switched on.
+
+### Changed: news admin is in the Mukoko admin console (2026-12-24)
+
+- **Staff now run Mukoko News at `admin.mukoko.com/news`**: sources and reader suggestions, moderation, publisher claims and the figures. The admin pages here are gone, and their old addresses lead to the console.
+- **Nothing changes for readers.** Suggesting a source stays on this site.
+
+### Added: home and work address on Profile (2026-12-25)
+
+- **Signed-in people can keep a home and a work address on their Profile**, once for every Mukoko app. Both are optional and only the person can see them. The rows appear when `SERVERS_API_PERSON_KEY` is set.
+
+### Fixed: text sizes and the picture's colour on Profile and Settings (2026-12-24)
+
+- **Profile and Settings have their own text sizes, spacing and picture colour back.** The last update of Mzizi's stylesheet dropped the line that loaded this app's values for them. The two pages now load them, and a test holds that.
+
+### Fixed: small faults on Profile and Settings (2026-12-24)
+
+- **The pencil beside a long name is no longer cut off, each app in the list shows its own colour, and a name can't be edited again while it is still saving.** Mzizi's identity parts and icons are now 4.61.0.
+
+### Changed: the same small buttons on Interests and Activities (2026-12-24)
+
+- **"Sign in", "Add an interest" and "Try again" are the size and shape of the choices beside them**, as in every Mukoko app. The styles of Profile and Settings are now Mzizi 4.59.0.
+
+### Changed: a shorter sidebar, and Mzizi's icons everywhere (2026-12-24)
+
+- **The sidebar holds what the header and bottom bar don't:** Topics, Sources, Insights, the publishers' pages, then Help and Privacy. Feed, Discover, NewsBytes, Saved, Search, Profile and Settings stay one press away where they were, and are no longer listed twice.
+- **"Categories" is called "Topics"** in the sidebar and on its page. Its address is unchanged.
+- **Every icon comes from Mzizi**, as in the other Mukoko apps, instead of `lucide-react`.
+- **Signed out, Profile says so and offers one Sign in button** on the card, which returns to the same tab. Mzizi's identity parts are now 4.58.0.
+
+### Added: Profile and Settings pages, the same as in every Mukoko app (2026-12-24)
+
+- **Profile has four tabs: You, Interests, Activities and My news.** Interests and activities are picked on the page, in the same list as Mukoko Weather and Mukoko Events, instead of a pop-up box. My news holds saved stories, countries and, for publishers, their dashboard.
+- **Settings is a page of its own at `/settings`**, with General, Notifications, Privacy and Security. Theme, contrast, help and sign out moved there from the old profile page. Notifications says plainly that Mukoko News sends none.
+- **New: see where you are signed in, and sign out a device.** It is under Settings, Security.
+- **Links to the other Mukoko apps** are under Profile, Bundu apps.
+- **Profile and Settings are never kept on the device by the offline cache**, because they hold a name and email.
+- The parts are from the Mzizi registry, 4.57.0. Saved countries, interests and names are unchanged.
+
+### Changed: one interest is saved at a time, the same as in every Mukoko app (2026-12-24)
+
+- **Two open apps no longer undo each other.** Each press adds or removes one interest. The whole list used to be written back, which could bring back an interest removed in Mukoko Events a moment before.
+- **An interest shows as chosen only once it is saved.** When it was not saved, or the account could not be read, the page says so and offers to try again.
+- **Interests picked before signing in are added to the account once, at sign-in.** Topics picked on the first visit are saved to the account too.
+- **Ready for the Activities tab.** `useSharedInterests` and `useSharedActivities` hold what the profile's two tabs need. The Activities tab itself is not on screen yet.
+
+### Fixed — a name changed in another Mukoko app shows here too (2026-12-24, refs mukoko-events#282)
+
+- **The profile page and the header show the same name as every other Mukoko app.** A name changed in Mukoko Events left the old first and last name here. Where the whole name and its two parts disagree, the whole name now wins, because it is the one every app saves. No saved record is changed.
+- **A name saved here is no longer replaced by an older one from the sign-in service.** The save now records when the name was changed, which the platform's sync reads to tell which copy is newer.
+
+### Changed: interests picked in any Mukoko app work here (2026-12-24)
+
+- **All 40 interests can be picked, by their real names.** The picker offered only the 24 with articles in the last month, so an interest picked in Mukoko Events could be saved on a reader's account and missing here. It now shows straight away and no longer says "Interests are unavailable right now".
+- **The list opens in full.** The card around it cut the open list to its first row on a phone.
+- **Interests saved on the account are used from the first page.** They reached the feed only after the reader opened their profile on that device. The account's list now replaces the device's, so an interest removed on one phone does not come back from another, and nothing is saved over an account that could not be read.
+- **Your News comes first.** For a reader who picked interests, matching stories are now above Top Stories. Nothing moves for anyone else.
+- **The Categories page is built on the server.** Its list was asked for after the page loaded, which the bot check in front of the site can refuse, leaving "No categories found".
+
+### Added — readers can suggest a news source (#352, 2026-12-24)
+
+- **`/sources/suggest` asks for a name, a website and a country.** Any signed-in reader can send one, from a button on the Sources page. The gateway queues it (`POST /api/user/source-suggestions`), and says so when we already carry the source or have turned it down.
+- **Staff decide on `/admin/sources`.** Suggestions are listed most asked-for first. Approving finds the outlet's feed and starts collecting it; rejecting needs a reason. Needs the gateway release that adds these routes.
+
+### Fixed — article counts on the source directory (2026-12-24, refs #240)
+
+- **Sources and Discover show how many articles each source really has.** They showed a stored counter that grows every time a feed is read: 57 million in total for about 840,000 articles, and 90,250 for NewsDay, which has 1,612. The number is now counted from the published articles and kept for 15 minutes. If it cannot be counted, the pages leave it out instead of showing zero.
+
+### Fixed — top stories missing from the front page (2026-12-23, refs #325)
+
+- **A country's top stories open that country's articles, not everyone's.** The rail ranks the newest 200 articles from the chosen countries, and found them by opening every article newest first and testing its publisher. For Zimbabwe, the default, that was 8,345 whole articles to keep 200, and four or five times an hour it passed the 15 s limit and the rail came back empty. The 200 are now picked from an index that lists each publisher's articles by date (`section_feedSource_status_moderation_datePublished`, already on `articles`): 230 keys and no articles for 50 publishers. Only the 200 are opened. The 0.8% of articles whose feed sets a section of its own are no longer candidates for this rail.
+
+### Fixed — related stories missing from article pages (2026-12-22, refs #325)
+
+- **Related stories no longer run a vector search over every article.** `articles_vector_search` has grown to 837,589 vectors, about 3.4 GB, which an M20 cannot keep in memory beside the database, so a search read from disk: 23.5 s for one on the live cluster, against a 15 s limit. About 200 article views an hour waited 15 s and got no related stories. The rail now shows the newest articles sharing the story's tags and category, read from the two indexes topic pages use (`tags_datePublished`, `interestCategories_status_moderation_datePublished`), 12 articles per tag. A tag counts for more the rarer it is, so `news` cannot outrank a person's name. Each read stops at 3 s. This stands in until related stories move to Doris.
+
+### Fixed — topic pages saying "temporarily unavailable" (2026-12-22, refs #325)
+
+- **A topic page reads the articles on its topic, not the last 30 days of everything.** Tags and categories were matched with case-insensitive regexes, which cannot seek an index, so each page walked every recent article until the 15 s limit cut it off. They are now two exact matches, tags and AI category, each streaming newest first from its own index and stopping at the page limit. The tag read needs a new index on `articles`, `tags_datePublished` (`scripts/ensure-engagement-indexes.mjs`, owner sign-off); until it exists, tag reads walk the date index as before.
+- **Category feeds use the category index that was already there.** `interestCategories_status_moderation_datePublished` had no reads: the regex could not seek it, and the `$ne` visibility filter broke its date order. With exact slugs and the visible values named, a 100-article category page reads 100 keys and 100 documents in 3 ms on the live cluster.
+
+### Fixed — author pages answering 500 (2026-12-22, refs #325)
+
+- **Opening an author page no longer counts the whole corpus.** To turn a URL back into a byline, the first author page of each hour grouped every article by `author.name`. At 824,297 articles that read did not finish in 60 s against a 15 s limit, and a failed read is never cached, so every page tried it again: about 1,950 author pages a day answered 500, half of all of them. The names now come from a distinct read of the byline index (15,275 keys, under 0.6 s, cached for an hour), and the counts are read for the one byline on the page. All three byline reads run on a secondary, since the page is cached for an hour anyway. A byline nobody has published under is still a 404, and a failed read is still a 5xx rather than a 404.
+
 ### Changed — article cards switch on by themselves (2026-12-21)
 
 - **No `ARTICLE_CARDS_READS` setting any more** (refs #330). Lists read `articleCards` once the data says the cards can be trusted: the backfill-complete marker exists in `news.pipelineState` (`article-cards-backfill`) and the card follower's heartbeat (`article-cards-resume.updatedAt`) is under 15 minutes old. If either is missing, or the check fails, lists read `articles` as before. The answer is cached per instance for a minute, so the check is one small `_id` read a minute. Search, vector search and the article page still read `articles`.

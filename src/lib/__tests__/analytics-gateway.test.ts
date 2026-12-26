@@ -30,9 +30,8 @@ const insightsDirect = {
 }
 
 function configure() {
-  vi.stubEnv('NYUCHI_API_URL', 'https://api.nyuchi.com')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', 'nyk_news')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', 'nys_secret')
+  vi.stubEnv('SERVERS_API_URL', 'https://api.nyuchiservers.com')
+  vi.stubEnv('SERVERS_API_KEY', 'nyk_news.nys_secret')
 }
 
 function envelope(data: unknown) {
@@ -42,9 +41,8 @@ function envelope(data: unknown) {
 beforeEach(() => {
   vi.resetModules()
   vi.stubGlobal('fetch', mockFetch)
-  vi.stubEnv('NYUCHI_API_URL', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_ID', '')
-  vi.stubEnv('NYUCHI_API_CLIENT_SECRET', '')
+  vi.stubEnv('SERVERS_API_URL', '')
+  vi.stubEnv('SERVERS_API_KEY', '')
   vi.stubEnv('NEWS_DATA_SOURCE', '')
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.doMock('next/cache', () => ({ unstable_cache: (fn: (...a: unknown[]) => unknown) => fn }))
@@ -85,6 +83,9 @@ describe('the console query', () => {
 
   it('still requires a signed-in viewer before any read', async () => {
     configure()
+    // Two queued mocks of one path resolve in parallel in Vitest 4, so the one
+    // from `beforeEach` could win. An unmock between them keeps them in order.
+    vi.doUnmock('@/lib/auth/guard')
     vi.doMock('@/lib/auth/guard', () => ({
       requireViewer: vi.fn(async () => {
         throw new Error('NEXT_REDIRECT')
@@ -183,7 +184,7 @@ describe('/insights', () => {
     const { getInsightsBundleAction } = await import('@/lib/actions/insights')
     const bundle = await getInsightsBundleAction()
     expect(mockFetch).toHaveBeenCalledOnce()
-    expect(mockFetch.mock.calls[0][0]).toBe('https://api.nyuchi.com/v1/news/analytics/insights')
+    expect(mockFetch.mock.calls[0][0]).toBe('https://api.nyuchiservers.com/v1/news/analytics/insights')
     expect(bundle.summary).toMatchObject({ totalArticles: 150935 })
     expect(bundle.topics).toEqual([{ tag: 'Harare', count: 60 }])
     expect(typeof bundle.generatedAt).toBe('string')
@@ -225,7 +226,7 @@ describe('the coverage claim', () => {
     )
     const { getLiveCoverageAction } = await import('@/lib/actions/coverage')
     const coverage = await getLiveCoverageAction()
-    expect(mockFetch.mock.calls[0][0]).toBe('https://api.nyuchi.com/v1/news/analytics/coverage?days=30')
+    expect(mockFetch.mock.calls[0][0]).toBe('https://api.nyuchiservers.com/v1/news/analytics/coverage?days=30')
     expect(coverage.codes).toEqual(['NG'])
     expect(coverage.allCountries.map((c) => c.code)).toEqual(['NG', 'SO'])
     expect(coverage.stale).toBe(false)

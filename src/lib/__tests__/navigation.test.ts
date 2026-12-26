@@ -109,7 +109,6 @@ describe('every route is reachable from somewhere', () => {
    * one is a test failure.
    */
   const NOT_DESTINATIONS: Record<string, string> = {
-    '/admin': 'RBAC-gated; listing it advertises a door almost nobody can open',
     '/sign-in': 'a mechanism, reached from the account control',
     '/offline': 'rendered by the service worker when the network is gone',
     '/embed': 'the widget documentation, linked from where the widget is used',
@@ -126,8 +125,6 @@ describe('every route is reachable from somewhere', () => {
       .map((f: string) => '/' + f.replace(/\/?page\.tsx$/, ''))
       .map((r: string) => (r === '/' ? '/' : r.replace(/\/$/, '')))
       .filter((r: string) => !r.includes('__tests__'))
-      // Admin sub-pages are navigated from inside /admin's own layout.
-      .filter((r: string) => !r.startsWith('/admin/'))
 
     const registered = new Set(DESTINATIONS.map((d) => d.href))
     const unreachable = pages.filter(

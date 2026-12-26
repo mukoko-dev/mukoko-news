@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { BadgeCheck, MapPin } from 'lucide-react'
+import { BadgeCheck, MapPin } from '@/lib/icons'
 import { SourceIcon, sourceIconProps } from '@/components/ui/source-icon'
 import { STATIC_COUNTRIES } from '@/lib/countries'
 import { authorHref } from '@/lib/author-identity'
