@@ -18,8 +18,15 @@ const ROLES = [
  * publication; the submission is a Server Action that proxies to the gateway
  * (which resolves the claimant's identity and writes the `submitted` claim).
  * Staff then review it in the Mukoko admin console.
+ *
+ * With `outlet`, from the claim email's link, the claim is for that outlet: a
+ * typed name would add a second one to the catalogue when it is approved.
  */
-export function PublisherClaimForm() {
+export function PublisherClaimForm({
+  outlet = null,
+}: {
+  outlet?: { id: string; name: string } | null
+}) {
   const { user, loading } = useAuth()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -37,10 +44,12 @@ export function PublisherClaimForm() {
     return (
       <div className="rounded-[var(--radius-card)] bg-surface ring-1 ring-foreground/10 p-8 text-center">
         <p className="mb-6 text-text-secondary">
-          Sign in to claim and verify your publication.
+          Sign in to claim and verify {outlet?.name ?? 'your publication'}.
         </p>
         <Link
-          href="/sign-in?returnTo=/publishers/claim"
+          href={`/sign-in?returnTo=${encodeURIComponent(
+            outlet ? `/publishers/claim?outlet=${encodeURIComponent(outlet.id)}` : '/publishers/claim'
+          )}`}
           className="inline-block px-6 py-3 bg-primary text-on-primary font-medium rounded-xl hover:opacity-90 transition-opacity"
         >
           Sign in to continue
@@ -74,6 +83,7 @@ export function PublisherClaimForm() {
     const form = new FormData(e.currentTarget)
     const input: PublisherClaimInput = {
       claimedRole: String(form.get('claimedRole') || 'publisher') as PublisherClaimInput['claimedRole'],
+      mediaOrganizationId: outlet?.id,
       proposedOrgName: String(form.get('proposedOrgName') || '').trim() || undefined,
       proposedOrgUrl: String(form.get('proposedOrgUrl') || '').trim() || undefined,
       evidenceUrl: String(form.get('evidenceUrl') || '').trim() || undefined,
@@ -94,17 +104,19 @@ export function PublisherClaimForm() {
         </div>
       )}
 
-      <Field label="Publication name" htmlFor="proposedOrgName" required>
-        <input
-          id="proposedOrgName"
-          name="proposedOrgName"
-          type="text"
-          required
-          maxLength={200}
-          placeholder="e.g. Harare Post"
-          className="input"
-        />
-      </Field>
+      {!outlet && (
+        <Field label="Publication name" htmlFor="proposedOrgName" required>
+          <input
+            id="proposedOrgName"
+            name="proposedOrgName"
+            type="text"
+            required
+            maxLength={200}
+            placeholder="e.g. Harare Post"
+            className="input"
+          />
+        </Field>
+      )}
 
       <Field label="Your role" htmlFor="claimedRole" required>
         <select id="claimedRole" name="claimedRole" className="input" defaultValue="publisher">
@@ -116,16 +128,18 @@ export function PublisherClaimForm() {
         </select>
       </Field>
 
-      <Field label="Publication website" htmlFor="proposedOrgUrl">
-        <input
-          id="proposedOrgUrl"
-          name="proposedOrgUrl"
-          type="url"
-          maxLength={500}
-          placeholder="https://…"
-          className="input"
-        />
-      </Field>
+      {!outlet && (
+        <Field label="Publication website" htmlFor="proposedOrgUrl">
+          <input
+            id="proposedOrgUrl"
+            name="proposedOrgUrl"
+            type="url"
+            maxLength={500}
+            placeholder="https://…"
+            className="input"
+          />
+        </Field>
+      )}
 
       <Field
         label="Evidence link"

@@ -111,6 +111,7 @@ describe('every route is reachable from somewhere', () => {
   const NOT_DESTINATIONS: Record<string, string> = {
     '/sign-in': 'a mechanism, reached from the account control',
     '/offline': 'rendered by the service worker when the network is gone',
+    '/permission': 'opened from a link in our email to a publisher',
     '/embed': 'the widget documentation, linked from where the widget is used',
     '/embed/iframe': 'our markup inside somebody else’s page',
     '/article/[id]': 'a detail route, reached from a card',
