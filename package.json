@@ -31,7 +31,7 @@
     "@radix-ui/react-toast": ">=1.3.6",
     "@workos-inc/authkit-js": ">=0.20.1",
     "@workos-inc/authkit-nextjs": ">=4.6.4",
-    "@workos-inc/node": ">=10.13.0",
+    "@workos-inc/node": ">=12.6.0",
     "class-variance-authority": ">=0.7.1",
     "clsx": ">=2.1.1",
     "jose": ">=6.2.12",

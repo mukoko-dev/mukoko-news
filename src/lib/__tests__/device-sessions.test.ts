@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import {
+  iso,
   isSessionId,
   listSignedInDevices,
   signOutDevice,
@@ -150,5 +151,15 @@ describe("isSessionId", () => {
     expect(isSessionId("a b")).toBe(false);
     expect(isSessionId("x".repeat(65))).toBe(false);
     expect(isSessionId(42)).toBe(false);
+  });
+});
+
+describe("iso — WorkOS Node 12 sends Dates, older versions sent strings", () => {
+  it("turns a Date into an ISO 8601 string", () => {
+    expect(iso(new Date("2026-12-26T02:00:00Z"))).toBe("2026-12-26T02:00:00.000Z");
+  });
+
+  it("leaves an ISO string as it is", () => {
+    expect(iso("2026-12-26T02:00:00Z")).toBe("2026-12-26T02:00:00Z");
   });
 });
