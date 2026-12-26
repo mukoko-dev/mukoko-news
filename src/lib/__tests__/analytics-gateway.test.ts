@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.stubEnv('NEWS_DATA_SOURCE', '')
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.doMock('next/cache', () => ({ unstable_cache: (fn: (...a: unknown[]) => unknown) => fn }))
-  vi.doMock('@/lib/auth/guard', () => ({ requireViewer: vi.fn(async () => ({ id: 'u1' })) }))
+  vi.doMock('@/lib/auth/guard', () => ({ requireViewer: vi.fn(async () => ({ id: 'u1', accessToken: 'reader' })) }))
   vi.doMock('@/lib/mongodb/analytics', () => direct)
   vi.doMock('@/lib/mongodb/insights', () => insightsDirect)
 })
@@ -79,6 +79,16 @@ describe('the console query', () => {
     expect(init.cache).toBe('no-store')
     expect(result).toMatchObject({ ok: true, total: 42, deepFailed: false })
     expect(direct.runCorpusQuery).not.toHaveBeenCalled()
+  })
+
+  it('asks as the reader through the news gateway, which holds the key', async () => {
+    vi.stubEnv('NEWS_GATEWAY_URL', 'https://news.mukoko.dev')
+    mockFetch.mockResolvedValueOnce(envelope({ ok: true, total: 1 }))
+    const { runCorpusQueryAction } = await import('@/lib/actions/analytics')
+    await runCorpusQueryAction({ q: 'fuel' })
+    const [url, init] = mockFetch.mock.calls[0]
+    expect(url).toContain('https://news.mukoko.dev/v1/news/analytics/corpus?')
+    expect(init.headers).toMatchObject({ Authorization: 'Bearer reader' })
   })
 
   it('still requires a signed-in viewer before any read', async () => {

@@ -56,16 +56,20 @@ export function corpusParams(params: CorpusQueryParams): Record<string, QueryVal
 /**
  * The signed-in console. `detail=full` needs a credential at the gateway; the
  * app sends its internal key AFTER `requireViewer()` has checked the reader,
- * so the gateway's gate and this app's gate are two locks on one door.
+ * so the gateway's gate and this app's gate are two locks on one door. Through
+ * the news gateway there is no key, so the reader's own token opens it.
  *
  * Uncached here (`no-store`): the query is arbitrary, the answer is
  * credentialed, and the gateway caches it for a minute on its side.
  */
-export async function fetchCorpusQuery(params: CorpusQueryParams): Promise<CorpusQueryResult> {
+export async function fetchCorpusQuery(
+  params: CorpusQueryParams,
+  accessToken?: string,
+): Promise<CorpusQueryResult> {
   const { data } = await gatewayGet<CorpusQueryResult>(
     `${BASE}/corpus`,
     { ...corpusParams(params), detail: 'full', sampleLimit: params.sampleLimit },
-    { revalidate: 0, timeoutMs: 9000 },
+    { revalidate: 0, timeoutMs: 9000, accessToken },
   )
   // The gateway computes every panel over the whole match, so it never sets
   // the two flags the Atlas path needed for its partial passes; default them

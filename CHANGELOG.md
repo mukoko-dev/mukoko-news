@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: the site can read through the news gateway (2026-12-26)
+
+- **`NEWS_GATEWAY_URL` sends the site's reads to the news gateway's Workers**, which hold the key, so none is kept on Vercel. It is off until it is set, and readers see no change. The query console sends the reader's own sign-in for its full answer. Refs mukoko-dev/mukoko-news-gateway#111 and #377.
+
 ### Added: publishers can answer our permission email, and claim their own outlet (2026-12-26)
 
 - **A publisher can say whether we may keep their stories**, on `/permission`, from the link in the email. Opening the page saves nothing; pressing an answer does. No account is needed. The gateway keeps the answer and takes the stories down after a no. No email goes out until staff turn them on in the Mukoko console. Refs #380.
