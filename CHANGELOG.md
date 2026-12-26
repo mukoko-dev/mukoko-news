@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: publishers can answer our permission email, and claim their own outlet (2026-12-26)
+
+- **A publisher can say whether we may keep their stories**, on `/permission`, from the link in the email. Opening the page saves nothing; pressing an answer does. No account is needed. The gateway keeps the answer and takes the stories down after a no. No email goes out until staff turn them on in the Mukoko console. Refs #380.
+- **The claim page can be opened for one outlet** (`/publishers/claim?outlet=…`). The claim then goes to that outlet, not to a new one with the same name.
+
 ### Changed: pages are fetched ahead only when a reader reaches for a link (2026-12-26)
 
 - **A link now fetches its page on hover, keyboard focus or touch**, instead of as soon as it is on screen. One page view used to ask for a dozen or more other pages, mostly for crawlers that never open them.

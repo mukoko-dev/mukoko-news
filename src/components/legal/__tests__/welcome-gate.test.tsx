@@ -90,7 +90,7 @@ describe("WelcomeGate", () => {
     expect(dialog()).toBeNull();
   });
 
-  it.each(["/embed", "/embed/iframe", "/offline"])(
+  it.each(["/embed", "/embed/iframe", "/offline", "/permission"])(
     "never covers %s",
     async (route) => {
       pathname = route;

@@ -24,12 +24,16 @@ import { hidesAppChrome } from "@/lib/navigation";
  *
  * `/offline` is the service worker's fallback — there is nothing behind it to
  * gate, and no network to reach the terms with.
+ *
+ * `/permission` is where a publisher tells us to take their stories down. They
+ * don't have to accept our terms to say no.
  */
 function isExempt(pathname: string): boolean {
   return (
     pathname === "/terms" ||
     pathname === "/privacy" ||
     pathname === "/offline" ||
+    pathname === "/permission" ||
     pathname === "/embed" ||
     pathname.startsWith("/embed/") ||
     hidesAppChrome(pathname)
