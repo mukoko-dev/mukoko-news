@@ -33,6 +33,8 @@ Disallow: /api/
 Disallow: /profile
 Disallow: /settings
 Disallow: /saved
+Disallow: /sign-in
+Disallow: /auth/
 Disallow: /embed/iframe
 Allow: /api/schema
 

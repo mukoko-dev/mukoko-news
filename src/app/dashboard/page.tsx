@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import Link from 'next/link'
+import Link from '@/components/ui/intent-link'
 import { redirect } from 'next/navigation'
 import { BadgeCheck, Clock, AlertCircle } from '@/lib/icons'
 import { withAuth } from '@workos-inc/authkit-nextjs'

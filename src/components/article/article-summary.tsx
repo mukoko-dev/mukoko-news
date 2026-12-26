@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import Link from '@/components/ui/intent-link'
 import { usePathname } from 'next/navigation'
 import { useEffect } from 'react'
 import { Sparkles, Lock } from '@/lib/icons'

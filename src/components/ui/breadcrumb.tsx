@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { ChevronRight, Home } from "@/lib/icons";
 import { BreadcrumbJsonLd } from "./json-ld";
 

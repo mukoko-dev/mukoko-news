@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { BarChart3, Building2, Globe2, Lock, Tag } from "@/lib/icons";
 
 import { ErrorBoundary } from "@/components/ui/error-boundary";

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { Clock, Layers, ChevronRight } from "@/lib/icons";
 import type { StoryCluster as StoryClusterType } from "@/lib/api";
 import { isValidImageUrl, safeCssUrl, formatTimeAgo } from "@/lib/utils";

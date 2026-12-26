@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { Globe, Zap, Users, ChevronRight } from "@/lib/icons";
 import { PreferredSourceCard } from "@/components/preferred-source-button";
 import { useCoverage } from "@/contexts/coverage-context";

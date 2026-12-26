@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/intent-link';
 import type { Metadata } from 'next';
 import { WifiOff, Bookmark, Newspaper } from '@/lib/icons';
 

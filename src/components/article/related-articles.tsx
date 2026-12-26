@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
+import Link from '@/components/ui/intent-link'
 import { getRelatedArticlesAction } from '@/lib/actions/feed'
 import { CompactCard } from '@/components/compact-card'
 import type { Article } from '@/lib/api'
