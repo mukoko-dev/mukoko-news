@@ -55,8 +55,8 @@ export async function viewerCanAccess(feature: Feature): Promise<boolean> {
  * control; this call inside the action is. Gating only the page would leave the
  * data fully readable to anyone who watched the network tab once.
  */
-export async function requireViewer(): Promise<{ id: string; email: string }> {
-  const { user } = await withAuth()
+export async function requireViewer(): Promise<{ id: string; email: string; accessToken: string }> {
+  const { user, accessToken } = await withAuth()
   if (!user) throw new UnauthorizedError()
-  return { id: user.id, email: user.email }
+  return { id: user.id, email: user.email, accessToken }
 }

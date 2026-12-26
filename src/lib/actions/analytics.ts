@@ -129,11 +129,11 @@ function safeQueryParams(raw: unknown): CorpusQueryParams {
  * than the ones that were requested.
  */
 export async function runCorpusQueryAction(params: unknown): Promise<CorpusQueryResult> {
-  await requireViewer()
+  const { accessToken } = await requireViewer()
   const query = safeQueryParams(params)
   return viaGateway(
     'analytics.corpus',
-    () => fetchCorpusQuery(query),
+    () => fetchCorpusQuery(query, accessToken),
     () => runCorpusQuery(query),
     // API down: say the query could not be answered (`ok: false`) rather than
     // running the heaviest read in the app against Atlas instead.
