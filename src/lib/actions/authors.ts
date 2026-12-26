@@ -13,6 +13,8 @@ import {
 import { getPublisherOrganizationMap } from '@/lib/mongodb/organizations'
 import { getSources } from '@/lib/mongodb/sources'
 import { authorSlug } from '@/lib/author-identity'
+import { gatewayEnabled } from '@/lib/nyuchi-api/client'
+import { getBylineSummary, summaryToProfile, type BylineSummary } from '@/lib/nyuchi-api/bylines'
 
 /**
  * How long the byline names and the source-name catalogue are reused.
@@ -191,6 +193,106 @@ export async function getAuthorPageAction(
   slug: string,
   newsroomSlug?: string
 ): Promise<AuthorPageResult> {
+  if (gatewayEnabled()) {
+    const stored = await fromSummary(slug, newsroomSlug)
+    if (stored) return stored
+  }
+  return fromArticles(slug, newsroomSlug)
+}
+
+/**
+ * The page from the byline's stored summary on the Servers API, or `null` when
+ * it has none yet.
+ *
+ * One point read replaces the whole-year count. The rules about which URLs
+ * exist are the same as `fromArticles`: a person has one address, a desk is
+ * answered only scoped to a masthead it filed to.
+ *
+ * `null` (no summary yet) falls back to counting the articles, which is how
+ * every page worked before. That only happens while the summaries are first
+ * filling in, and for a byline classified in the last few minutes. A failed
+ * read is `unavailable`, never a fall back: moving the load onto MongoDB when
+ * the API is struggling is the outage pattern `nyuchi-api/client.ts` describes.
+ */
+async function fromSummary(slug: string, newsroomSlug?: string): Promise<AuthorPageResult | null> {
+  const wanted = authorSlug(slug)
+  if (!wanted) return { status: 'not-found' }
+  try {
+    let summary: BylineSummary | undefined
+    let newsroom: { id: string; name: string } | undefined
+    const organizations = await getPublisherOrganizationMap()
+    if (newsroomSlug) {
+      const mast = authorSlug(newsroomSlug)
+      // Mastheads are named, not addressed by id, in the URL. Two organisations
+      // can fold to one slug, so each is tried; the summary exists only for the
+      // one(s) this desk actually filed to.
+      for (const [id, org] of organizations.entries()) {
+        if (authorSlug(org.name) !== mast) continue
+        const found = await getBylineSummary(wanted, id)
+        if (found.status === 'ok') {
+          summary = found.summary
+          newsroom = { id, name: org.name }
+          break
+        }
+      }
+    } else {
+      const found = await getBylineSummary(wanted)
+      if (found.status === 'ok') summary = found.summary
+    }
+    if (!summary) return null
+    // A summary with nothing in the window is a real nothing, as an identity
+    // with no visible articles is in `fromArticles`.
+    if (summary.total === 0) return { status: 'not-found' }
+    const desk = summary.kind === 'desk'
+    // A person's summary answers only its own address, a desk's only a scoped one.
+    if (desk !== Boolean(newsroom)) return { status: 'not-found' }
+
+    const profile = await summaryToProfile(summary)
+    return {
+      status: 'ok',
+      page: await assemble({
+        name: summary.variants[0] ?? wanted,
+        slug: wanted,
+        desk,
+        newsroom,
+        profile,
+        organizations,
+      }),
+    }
+  } catch (error) {
+    console.error('[authors.fromSummary]', error)
+    return { status: 'unavailable' }
+  }
+}
+
+async function assemble(parts: {
+  name: string
+  slug: string
+  desk: boolean
+  newsroom?: { id: string; name: string }
+  profile: AuthorProfile
+  organizations: Awaited<ReturnType<typeof getPublisherOrganizationMap>>
+}): Promise<AuthorPage> {
+  const { profile, organizations } = parts
+  const sourceNames = await loadSourceNames()
+  const newsroomNames = Object.fromEntries(
+    [...organizations.entries()].map(([id, org]) => [id, org.name])
+  )
+  return {
+    name: parts.name,
+    slug: parts.slug,
+    desk: parts.desk,
+    newsroom: parts.newsroom,
+    profile,
+    sources: label(profile.sources, sourceNames),
+    newsrooms: label(profile.newsrooms, newsroomNames),
+    tags: foldTopics(profile.tags, TAG_CHIP_LIMIT),
+    categories: foldTopics(profile.categories, CATEGORY_CHIP_LIMIT),
+  }
+}
+
+/** The page counted from the byline's articles: the path before the stored summaries. */
+async function fromArticles(slug: string, newsroomSlug?: string): Promise<AuthorPageResult> {
   let identity: BylineIdentity | undefined
   try {
     identity = await findIdentity(slug)
@@ -233,23 +335,15 @@ export async function getAuthorPageAction(
     newsroomIds: newsroom ? [newsroom.id] : undefined,
   })
 
-  const sourceNames = await loadSourceNames()
-  const newsroomNames = Object.fromEntries(
-    [...organizations.entries()].map(([id, org]) => [id, org.name])
-  )
-
   return {
     status: 'ok',
-    page: {
+    page: await assemble({
       name: identity.name,
       slug: identity.slug,
       desk: identity.desk,
       newsroom,
       profile,
-      sources: label(profile.sources, sourceNames),
-      newsrooms: label(profile.newsrooms, newsroomNames),
-      tags: foldTopics(profile.tags, TAG_CHIP_LIMIT),
-      categories: foldTopics(profile.categories, CATEGORY_CHIP_LIMIT),
-    },
+      organizations,
+    }),
   }
 }

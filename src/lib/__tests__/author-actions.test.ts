@@ -1,11 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { mockNames, mockIdentity, mockProfile, mockOrgMap, mockSources } = vi.hoisted(() => ({
+const {
+  mockNames,
+  mockIdentity,
+  mockProfile,
+  mockOrgMap,
+  mockSources,
+  mockGatewayEnabled,
+  mockSummary,
+  mockSummaryToProfile,
+} = vi.hoisted(() => ({
   mockNames: vi.fn(),
   mockIdentity: vi.fn(),
   mockProfile: vi.fn(),
   mockOrgMap: vi.fn(),
   mockSources: vi.fn(),
+  mockGatewayEnabled: vi.fn(),
+  mockSummary: vi.fn(),
+  mockSummaryToProfile: vi.fn(),
 }));
 
 vi.mock('@/lib/mongodb/authors', () => ({
@@ -15,6 +27,11 @@ vi.mock('@/lib/mongodb/authors', () => ({
 }));
 vi.mock('@/lib/mongodb/organizations', () => ({ getPublisherOrganizationMap: mockOrgMap }));
 vi.mock('@/lib/mongodb/sources', () => ({ getSources: mockSources }));
+vi.mock('@/lib/nyuchi-api/client', () => ({ gatewayEnabled: mockGatewayEnabled }));
+vi.mock('@/lib/nyuchi-api/bylines', () => ({
+  getBylineSummary: mockSummary,
+  summaryToProfile: mockSummaryToProfile,
+}));
 // The cache wrapper is Next's; these tests are about the routing rules around it.
 vi.mock('next/cache', () => ({
   unstable_cache: (fn: (...a: unknown[]) => unknown) => fn,
@@ -71,6 +88,7 @@ const EMPTY_PROFILE = {
 describe('getAuthorPageAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGatewayEnabled.mockReturnValue(false);
     mockNames.mockResolvedValue({ ok: true, names: [...PERSON.variants, ...DESK.variants] });
     mockIdentity.mockImplementation(async (slug: string, variants: string[]) => ({
       ok: true,
@@ -228,5 +246,119 @@ describe('getAuthorPageAction', () => {
 
     const { page } = ok(await getAuthorPageAction('abubakar-ibrahim'));
     expect(decodeURIComponent(page.tags[0].href)).toBe("/topic/côte-d'ivoire");
+  });
+});
+
+/** A stored summary as the Servers API answers it (nyuchi/nyuchi-servers-api#342). */
+function summary(over: Record<string, unknown> = {}) {
+  return {
+    key: 'abubakar-ibrahim',
+    kind: 'person',
+    slug: 'abubakar-ibrahim',
+    newsroomId: null,
+    variants: ['Abubakar Ibrahim', 'abubakar ibrahim'],
+    journalistIds: [],
+    total: 323,
+    firstPublished: '2026-01-02T00:00:00.000Z',
+    lastPublished: '2026-12-24T00:00:00.000Z',
+    sources: [{ key: 'src-joy-news', count: 313 }],
+    newsrooms: [{ key: 'org-joy', count: 313 }],
+    countries: [],
+    topics: [],
+    categories: [],
+    tags: [],
+    recentArticleIds: ['a1'],
+    windowDays: 365,
+    computedAt: '2026-12-25T00:00:00.000Z',
+    ...over,
+  };
+}
+
+/**
+ * With the Servers API configured, a page is the byline's stored summary: one
+ * point read, never the whole-year count. The URL rules are the same.
+ */
+describe('getAuthorPageAction with stored summaries', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGatewayEnabled.mockReturnValue(true);
+    mockSources.mockResolvedValue([{ id: 'src-joy-news', name: 'Joy News' }]);
+    mockOrgMap.mockResolvedValue(
+      new Map([
+        ['org-joy', { id: 'org-joy', name: 'Joy News', isVerified: false }],
+        ['org-herald', { id: 'org-herald', name: 'The Herald', isVerified: true }],
+      ])
+    );
+    mockSummaryToProfile.mockImplementation(async (s: { total: number; sources: unknown[]; newsrooms: unknown[] }) => ({
+      ...EMPTY_PROFILE,
+      total: s.total,
+      sources: s.sources,
+      newsrooms: s.newsrooms,
+    }));
+  });
+
+  it('serves a person from the summary and counts nothing', async () => {
+    mockSummary.mockResolvedValue({ status: 'ok', summary: summary() });
+    const { page } = ok(await getAuthorPageAction('Abubakar-Ibrahim'));
+    expect(mockSummary).toHaveBeenCalledWith('abubakar-ibrahim');
+    expect(page.name).toBe('Abubakar Ibrahim');
+    expect(page.desk).toBe(false);
+    expect(page.profile.total).toBe(323);
+    expect(page.sources[0].label).toBe('Joy News');
+    expect(mockNames).not.toHaveBeenCalled();
+    expect(mockIdentity).not.toHaveBeenCalled();
+    expect(mockProfile).not.toHaveBeenCalled();
+  });
+
+  it('asks for a desk scoped to the masthead named in the URL', async () => {
+    mockSummary.mockImplementation(async (_slug: string, newsroomId?: string) =>
+      newsroomId === 'org-herald'
+        ? {
+            status: 'ok',
+            summary: summary({
+              key: 'org-herald/staff-reporter',
+              kind: 'desk',
+              slug: 'staff-reporter',
+              newsroomId: 'org-herald',
+              variants: ['Staff Reporter'],
+            }),
+          }
+        : { status: 'not-summarised' }
+    );
+    const { page } = ok(await getAuthorPageAction('staff-reporter', 'the-herald'));
+    expect(mockSummary).toHaveBeenCalledWith('staff-reporter', 'org-herald');
+    expect(page.desk).toBe(true);
+    expect(page.newsroom).toEqual({ id: 'org-herald', name: 'The Herald' });
+    expect(mockProfile).not.toHaveBeenCalled();
+  });
+
+  it('never serves a desk summary at a person\'s address', async () => {
+    mockSummary.mockResolvedValue({ status: 'ok', summary: summary({ kind: 'desk' }) });
+    await expect(getAuthorPageAction('staff-reporter')).resolves.toEqual({ status: 'not-found' });
+  });
+
+  it('404s a summary with nothing in the window', async () => {
+    mockSummary.mockResolvedValue({ status: 'ok', summary: summary({ total: 0, variants: [] }) });
+    await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({ status: 'not-found' });
+    expect(mockProfile).not.toHaveBeenCalled();
+  });
+
+  it('counts the articles as before while a byline has no summary yet', async () => {
+    mockSummary.mockResolvedValue({ status: 'not-summarised' });
+    mockNames.mockResolvedValue({ ok: true, names: PERSON.variants });
+    mockIdentity.mockResolvedValue({ ok: true, identity: PERSON });
+    mockProfile.mockResolvedValue(EMPTY_PROFILE);
+    const { page } = ok(await getAuthorPageAction('abubakar-ibrahim'));
+    expect(page.name).toBe('Abubakar Ibrahim');
+    expect(mockProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports unavailable, and does not count, when the API fails', async () => {
+    // Falling back to the count when the API is struggling would move the load
+    // onto MongoDB at the worst moment.
+    mockSummary.mockRejectedValue(new Error('GET /v1/news/bylines/abubakar-ibrahim answered 503'));
+    await expect(getAuthorPageAction('abubakar-ibrahim')).resolves.toEqual({ status: 'unavailable' });
+    expect(mockProfile).not.toHaveBeenCalled();
+    expect(mockIdentity).not.toHaveBeenCalled();
   });
 });
