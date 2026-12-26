@@ -135,6 +135,14 @@ export async function signOutDevice(
   return "ended";
 }
 
+/**
+ * WorkOS Node 12 returns session timestamps as `Date`; earlier versions sent
+ * ISO strings. Everything past this boundary reads ISO 8601 strings.
+ */
+export function iso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : value;
+}
+
 /** The real WorkOS-backed API. Imported lazily so tests never load AuthKit. */
 export async function workosSessionsApi(): Promise<SessionsApi> {
   const { getWorkOS } = await import("@workos-inc/authkit-nextjs");
@@ -147,9 +155,9 @@ export async function workosSessionsApi(): Promise<SessionsApi> {
         userId: s.userId,
         userAgent: s.userAgent,
         status: s.status,
-        expiresAt: s.expiresAt,
-        createdAt: s.createdAt,
-        updatedAt: s.updatedAt,
+        expiresAt: iso(s.expiresAt),
+        createdAt: iso(s.createdAt),
+        updatedAt: iso(s.updatedAt),
       }));
     },
     async revoke(sessionId) {
