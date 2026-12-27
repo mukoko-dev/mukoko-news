@@ -1,7 +1,7 @@
 "use client";
 
 // TODO(mzizi): https://github.com/mzizi-dev/mzizi-registry/pull/909
-// Update from the next Mzizi release. Source SHA-256
+// Map the surface edge to the reader’s outline preference. Upstream SHA-256
 // f40d2ce6a2d17107ba6ffd726673dc993e272fc3618ba6bf765a6b2d556b655c
 
 import * as React from "react";
@@ -37,7 +37,7 @@ interface MziziUpdatePromptProps {
 const ENTRANCE =
   "motion-safe:animate-[nyuchi-fade-slide-up_200ms_ease-out_both]";
 const POSITION =
-  "fixed right-4 bottom-20 max-md:bottom-[calc(6.125rem+env(safe-area-inset-bottom,0px))] left-4 z-50 mx-auto border border-border bg-card shadow-2xl";
+  "fixed right-4 bottom-20 max-md:bottom-[calc(6.125rem+env(safe-area-inset-bottom,0px))] left-4 z-50 mx-auto border border-outline bg-card shadow-2xl";
 const SURFACE = {
   default: "max-w-sm rounded-[var(--radius-xl,17px)] p-4",
   compact:
