@@ -13,6 +13,8 @@ import {
   requestIncomingVersion,
 } from "@/components/pwa/sw-register";
 
+vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+
 type Listener = (event?: unknown) => void;
 
 function createEventTarget() {
@@ -167,8 +169,8 @@ describe("ServiceWorkerRegister", () => {
     installMockContainer(createMockRegistration({ waiting }));
     render(<ServiceWorkerRegister />);
 
-    const refresh = await screen.findByRole("button", { name: /refresh/i });
-    expect(screen.getByText("New version available")).toBeInTheDocument();
+    const refresh = await screen.findByRole("button", { name: "Update" });
+    expect(screen.getByText("Update available")).toBeInTheDocument();
 
     fireEvent.click(refresh);
     expect(waiting.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
@@ -176,11 +178,12 @@ describe("ServiceWorkerRegister", () => {
 
   it("names the release the waiting worker reports via GET_VERSION", async () => {
     vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "4.82.0");
     const waiting = createMockWorker("installed");
     const container = installMockContainer(createMockRegistration({ waiting }));
     render(<ServiceWorkerRegister />);
 
-    await screen.findByText("New version available");
+    await screen.findByText("Update available");
     await waitFor(() =>
       expect(waiting.postMessage).toHaveBeenCalledWith({ type: "GET_VERSION" }),
     );
@@ -195,7 +198,9 @@ describe("ServiceWorkerRegister", () => {
       });
     });
 
-    expect(await screen.findByText("Upgrading to v4.83.0")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Version v4.83.0 is ready. You have v4.82.0."),
+    ).toBeInTheDocument();
   });
 
   it("shows the banner after updatefound → installed while controlled", async () => {
@@ -213,7 +218,7 @@ describe("ServiceWorkerRegister", () => {
     act(() => installing.emit("statechange"));
 
     expect(
-      await screen.findByText("New version available"),
+      await screen.findByText("Update available"),
     ).toBeInTheDocument();
   });
 
@@ -230,7 +235,7 @@ describe("ServiceWorkerRegister", () => {
     installing.state = "installed";
     act(() => installing.emit("statechange"));
 
-    expect(screen.queryByText("New version available")).not.toBeInTheDocument();
+    expect(screen.queryByText("Update available")).not.toBeInTheDocument();
   });
 
   it("reloads exactly once on controllerchange", async () => {
@@ -251,9 +256,9 @@ describe("ServiceWorkerRegister", () => {
     installMockContainer(createMockRegistration({ waiting }));
     render(<ServiceWorkerRegister />);
 
-    await screen.findByText("New version available");
-    fireEvent.click(screen.getByRole("button", { name: /dismiss update/i }));
-    expect(screen.queryByText("New version available")).not.toBeInTheDocument();
+    await screen.findByText("Update available");
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByText("Update available")).not.toBeInTheDocument();
   });
 });
 

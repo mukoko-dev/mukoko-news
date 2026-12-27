@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, RefreshCw, X } from "@/lib/icons";
+import { usePathname } from "next/navigation";
+import {
+  MziziUpdatePrompt,
+  useUpdateFormGuard,
+} from "@/components/ui/mzizi-update-prompt";
 
 /**
  * The service worker's script URL is CONSTANT: the deploy identity lives in
@@ -78,6 +82,7 @@ export async function requestIncomingVersion(
         sha?: unknown;
         version?: unknown;
       } | null;
+      if (event.source && event.source !== worker) return;
       if (data && data.type === "VERSION") {
         finish(formatIncomingVersion(data));
       }
@@ -110,7 +115,12 @@ export function ServiceWorkerRegister({
     null,
   );
   const [version, setVersion] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState<ServiceWorker | null>(null);
+  const [registered, setRegistered] = useState(false);
+  const fillingIn = useUpdateFormGuard(usePathname());
+  const currentVersion = formatIncomingVersion({
+    version: process.env.NEXT_PUBLIC_APP_VERSION,
+  });
   const reloadingRef = useRef(false);
 
   useEffect(() => {
@@ -155,6 +165,7 @@ export function ServiceWorkerRegister({
         registration = await container.register(SW_URL);
         if (cancelled) return;
 
+        setRegistered(true);
         // A worker may already be waiting from a previous visit.
         if (registration.waiting && container.controller) {
           setWaitingWorker(registration.waiting);
@@ -172,6 +183,7 @@ export function ServiceWorkerRegister({
               installing.state === "installed" &&
               container.controller
             ) {
+              setVersion(null);
               setWaitingWorker(installing);
             }
           });
@@ -231,61 +243,17 @@ export function ServiceWorkerRegister({
     waitingWorker?.postMessage({ type: "SKIP_WAITING" });
   }, [waitingWorker]);
 
-  if (!waitingWorker || dismissed) return null;
-
+  // Mount the empty status region before an offer. Keep the card in the
+  // sidebar column on desktop and above the navigation island on phones.
+  if (!registered) return null;
   return (
-    /* A card at the BOTTOM LEFT, in the sidebar's own column when it is docked
-       (owner direction 2026-09-11). It was a centred pill floating over the
-       middle of the page, which put it straight over whatever you were
-       reading — and an update is never so urgent that it should take the
-       reading surface. The sidebar's foot is chrome; this belongs with the
-       chrome. Below `lg` it stacks above the island using the one clearance
-       token every pinned surface reads. */
-    <div
-      role="status"
-      className="fixed left-4 z-50 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-outline bg-popover p-4 shadow-lg backdrop-blur-xl bottom-[var(--bottom-nav-clearance)] lg:bottom-4 lg:w-[calc(var(--sidebar-width)-2rem)]"
-    >
-      <div className="flex items-start gap-3">
-        <ArrowUp
-          className="mt-0.5 h-5 w-5 shrink-0 text-primary"
-          aria-hidden="true"
-        />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-foreground">
-            New version available
-          </p>
-          {/* Naming the target build is the point of the card: "an update is
-              available" tells you nothing you can check afterwards, and a
-              reader who refreshes has no way to confirm they got it. What it
-              names is the RELEASE (`v4.60.0`) rather than the commit id it
-              used to show — see formatIncomingVersion. */}
-          {version ? (
-            <p className="mt-0.5 truncate font-mono text-xs text-text-secondary">
-              Upgrading to {version}
-            </p>
-          ) : (
-            <p className="mt-0.5 text-xs text-text-secondary">
-              A newer version is ready to install.
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() => setDismissed(true)}
-          aria-label="Dismiss update notification"
-          className="-mr-1 -mt-1 shrink-0 rounded-xl p-2 text-text-tertiary transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-      <button
-        type="button"
-        onClick={applyUpdate}
-        className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-sm font-medium text-on-primary transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover"
-      >
-        <RefreshCw className="h-4 w-4" aria-hidden="true" />
-        Refresh now
-      </button>
-    </div>
+    <MziziUpdatePrompt
+      visible={!!waitingWorker && dismissed !== waitingWorker && !fillingIn}
+      version={version ?? undefined}
+      currentVersion={currentVersion ?? undefined}
+      onDismiss={() => setDismissed(waitingWorker)}
+      onUpdate={applyUpdate}
+      className="right-auto mx-0 w-[min(20rem,calc(100vw-2rem))] bottom-[var(--bottom-nav-clearance)] max-md:bottom-[var(--bottom-nav-clearance)] lg:bottom-4 lg:w-[calc(var(--sidebar-width)-2rem)]"
+    />
   );
 }
