@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: sitemap only submits canonical Discover page (2026-12-28)
+
+- **Country and category filters remain available to readers**, but their query URLs are no longer submitted as separate sitemap entries because they declare `/discover` as canonical. The sitemap retains `/discover`, `/categories`, and recent canonical article URLs. Refs #123.
+
 ### Added: the site can read through the news gateway (2026-12-26)
 
 - **`NEWS_GATEWAY_URL` sends the site's reads to the news gateway's Workers**, which hold the key, so none is kept on Vercel. It is off until it is set, and readers see no change. The query console sends the reader's own sign-in for its full answer. Refs mukoko-dev/mukoko-news-gateway#111 and #377.
