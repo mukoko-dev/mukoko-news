@@ -22,11 +22,6 @@ vi.mock("@/lib/actions/picks", () => ({
 vi.mock("@/lib/actions/feed", () => ({
   getCountriesAction: vi.fn().mockRejectedValue(new Error("offline")),
 }));
-const devices = vi.hoisted(() => ({
-  getMyDevicesAction: vi.fn(),
-  signOutDeviceAction: vi.fn(),
-}));
-vi.mock("@/lib/actions/devices", () => devices);
 const addresses = vi.hoisted(() => ({
   getMyAddressesAction: vi.fn(),
   saveMyAddressAction: vi.fn(),
@@ -288,32 +283,25 @@ describe("Settings", () => {
     expect(screen.queryByRole("switch")).toBeNull();
   });
 
-  it("lists where the reader is signed in and signs another device out", async () => {
-    const device = {
-      os: "android",
-      browser: "chrome",
-      formFactor: "phone",
-      signedInAt: "2026-12-20T12:00:00Z",
-      lastActiveAt: "2026-12-24T09:00:00Z",
-    };
-    devices.getMyDevicesAction.mockResolvedValue([
-      { ...device, id: "s1", label: "Chrome on Windows", current: true },
-      { ...device, id: "s2", label: "Chrome on Android", current: false },
-    ]);
-    devices.signOutDeviceAction.mockResolvedValue({ ok: true });
+  it("sends the reader to the account's one Security page for devices", () => {
     settings("tab=security", person);
-    expect(await screen.findByText("Chrome on Android")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
-    await waitFor(() =>
-      expect(screen.queryByText("Chrome on Android")).toBeNull(),
-    );
-    expect(devices.signOutDeviceAction).toHaveBeenCalledWith("s2");
+    expect(
+      screen.getByRole("link", { name: /Where you are signed in/ }),
+    ).toHaveAttribute("href", "https://identity.mukoko.com/security?app=news");
   });
 
-  it("says so when the devices could not be read, never that there are none", async () => {
-    devices.getMyDevicesAction.mockResolvedValue(null);
+  it("signs out here without the Security page", () => {
     settings("tab=security", person);
-    expect(await screen.findByRole("alert")).toHaveTextContent("did not load");
+    fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
+    expect(signOut).toHaveBeenCalledWith({ returnTo: "/" });
+  });
+
+  it("asks someone signed out to sign in first", () => {
+    settings("tab=security");
+    expect(
+      screen.getByRole("link", { name: /Then you can see where/ }),
+    ).toHaveAttribute("href", signInHref("/settings?tab=security"));
+    expect(screen.queryByRole("button", { name: /sign out/i })).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 import { cache } from 'react'
 import type { Metadata } from 'next'
-import Link from 'next/link'
+import Link from '@/components/ui/intent-link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Building2, Newspaper } from '@/lib/icons'
 

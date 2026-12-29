@@ -12,6 +12,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: opening Security no longer asks you to sign in a second time (2026-12-29)
+
+- **Mukoko News tells the Mukoko account site who is signed in** when a reader opens Security from Settings, with a sealed code that lasts a minute and works in that browser only. A reader who is signed out here signs in there, as before. Refs #391.
+
+### Changed: your signed-in devices are on one page for every Mukoko app (2026-12-29)
+
+- **Settings, Security opens the Mukoko account's own Security page**, which lists every device and signs out a lost one, in place of a copy of that list here. Password and passkeys are on the same page. You can still sign out of Mukoko News on this device from Settings. Refs #389.
+
+### Fixed: sitemap only submits canonical Discover page (2026-12-28)
+
+- **Country and category filters remain available to readers**, but their query URLs are no longer submitted as separate sitemap entries because they declare `/discover` as canonical. The sitemap retains `/discover`, `/categories`, and recent canonical article URLs. Refs #123.
+
+### Added: the site can read through the news gateway (2026-12-26)
+
+- **`NEWS_GATEWAY_URL` sends the site's reads to the news gateway's Workers**, which hold the key, so none is kept on Vercel. It is off until it is set, and readers see no change. The query console sends the reader's own sign-in for its full answer. Refs mukoko-dev/mukoko-news-gateway#111 and #377.
+
+### Added: publishers can answer our permission email, and claim their own outlet (2026-12-26)
+
+- **A publisher can say whether we may keep their stories**, on `/permission`, from the link in the email. Opening the page saves nothing; pressing an answer does. No account is needed. The gateway keeps the answer and takes the stories down after a no. No email goes out until staff turn them on in the Mukoko console. Refs #380.
+- **The claim page can be opened for one outlet** (`/publishers/claim?outlet=…`). The claim then goes to that outlet, not to a new one with the same name.
+
+### Changed: pages are fetched ahead only when a reader reaches for a link (2026-12-26)
+
+- **A link now fetches its page on hover, keyboard focus or touch**, instead of as soon as it is on screen. One page view used to ask for a dozen or more other pages, mostly for crawlers that never open them.
+- **Crawlers are asked to stay off the sign-in pages**, which every page links to. Every story, topic and author page is still open to them.
+
 ### Changed: author pages read each byline's stored summary (2026-12-25)
 
 - **An author page is now one read of the byline's summary on the Servers API**, instead of counting the byline's whole year of articles on every page. On 2026-12-25 a crawler opened 79 author pages in two and a half hours, and each count fetched about 550 articles from MongoDB.

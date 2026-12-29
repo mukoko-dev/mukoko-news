@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useSyncExternalStore, useMemo } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { usePathname, useRouter } from "next/navigation";
 import { PanelLeft, PanelLeftClose, RefreshCw, Search, Zap } from "@/lib/icons";
 import { UserAvatar } from "./user-avatar";

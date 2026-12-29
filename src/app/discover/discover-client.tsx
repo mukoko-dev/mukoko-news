@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Search, ArrowRight, Newspaper, RefreshCw, WifiOff } from "@/lib/icons";
 import { ArticleCard } from "@/components/article-card";

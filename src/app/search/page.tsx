@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { Search, Loader2, TrendingUp, BarChart3, X } from "@/lib/icons";
 import { ArticleCard } from "@/components/article-card";
 import { Button } from "@/components/ui/button";

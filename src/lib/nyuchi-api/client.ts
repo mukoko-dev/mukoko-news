@@ -15,16 +15,26 @@
  * The paths are the same `/v1/news/...` contracts the Nyuchi API served; the
  * Servers API's news namespaces are a port of them.
  *
+ * THROUGH THE NEWS GATEWAY, WITH NO KEY HERE
+ * -----------------------------------------
+ * `NEWS_GATEWAY_URL` sends every read to the news gateway instead, whose Workers
+ * hold the key (mukoko-news-gateway, `workers/README.md`). The paths and the
+ * answers are the same, and this app then needs no key and sends none. It wins
+ * over `SERVERS_API_KEY`. It is off until it is set, and it is a setting of its
+ * own because `GATEWAY_API_URL` is already set and must not switch reads on.
+ *
  * THE SWITCH, AND WHY MERGING THIS CHANGES NOTHING ON ITS OWN
  * ----------------------------------------------------------
  * `NEWS_DATA_SOURCE` picks the path: `gateway` (the default) or `mongo`. The
- * gateway path is taken only when it is CONFIGURED: `SERVERS_API_KEY`, this
+ * gateway path is taken only when it is CONFIGURED: `NEWS_GATEWAY_URL`, or
+ * `SERVERS_API_KEY`, this
  * app's own internal key (`nyk_<id>.nys_<secret>`, scopes `news-read` and
  * `news-analytics-read`). `SERVERS_API_URL` overrides the address, for a
- * staging origin. With the key unset, every read runs exactly as it did before.
+ * staging origin. With neither set, every read runs exactly as it did before.
  *
- * A read sends only the key, no person's token: the Servers API answers as it
- * would to the public, so nothing a reader may not see comes back.
+ * A read carries no person's token, so nothing a reader may not see comes back.
+ * The one exception is the console's full answer through the news gateway: the
+ * gateway checks the reader's own sign-in, because this app sends it no key.
  *
  * WHEN THE GATEWAY FAILS, NOTHING FALLS BACK TO MONGODB
  * -----------------------------------------------------
@@ -64,10 +74,13 @@ export const DEFAULT_SERVERS_API_URL = 'https://api.nyuchiservers.com'
 
 interface GatewayConfig {
   baseUrl: string
-  key: string
+  /** `null` through the news gateway: its Workers hold the key. */
+  key: string | null
 }
 
 function config(): GatewayConfig | null {
+  const gateway = process.env.NEWS_GATEWAY_URL?.trim()
+  if (gateway) return { baseUrl: gateway.replace(/\/+$/, ''), key: null }
   const key = process.env.SERVERS_API_KEY?.trim()
   if (!key) return null
   const baseUrl = (process.env.SERVERS_API_URL?.trim() || DEFAULT_SERVERS_API_URL).replace(/\/+$/, '')
@@ -112,6 +125,11 @@ export interface GatewayGetOptions {
   tags?: string[]
   /** Whole-call budget. A slow gateway fails fast rather than holding the render. */
   timeoutMs?: number
+  /**
+   * The signed-in reader's access token, for an answer that needs one. It is
+   * sent only to the news gateway, and the answer is never cached.
+   */
+  accessToken?: string
 }
 
 /** Build `?a=1&b=x&b=y` — arrays repeat the key, empties are omitted. */
@@ -145,6 +163,7 @@ export async function gatewayGet<T>(
   const cfg = config()
   if (!cfg) throw new GatewayError('The Servers API is not configured', null)
 
+  const accessToken = cfg.key === null ? options.accessToken : undefined
   const url = `${cfg.baseUrl}${path}${buildQuery(params)}`
   let res: Response
   try {
@@ -152,10 +171,11 @@ export async function gatewayGet<T>(
       method: 'GET',
       headers: {
         Accept: 'application/json',
-        'x-nyuchi-internal-key': cfg.key,
+        ...(cfg.key === null ? {} : { 'x-nyuchi-internal-key': cfg.key }),
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
       signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
-      ...(options.revalidate > 0
+      ...(options.revalidate > 0 && !accessToken
         ? { next: { revalidate: options.revalidate, tags: options.tags } }
         : { cache: 'no-store' as const }),
     })

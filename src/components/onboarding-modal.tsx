@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { X, Sparkles } from "@/lib/icons";
 import { usePreferences } from "@/contexts/preferences-context";
 import { useLegal } from "@/contexts/legal-context";

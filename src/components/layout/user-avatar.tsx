@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import Link from '@/components/ui/intent-link';
 import { useEffect, useState } from 'react';
 import { User } from '@/lib/icons';
 import { useAuth } from '@workos-inc/authkit-nextjs/components';

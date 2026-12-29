@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/intent-link";
 import { ChevronRight } from "@/lib/icons";
 import { type Category } from "@/lib/api";
 import { getCategoriesAction } from "@/lib/actions/feed";

@@ -31,6 +31,7 @@ beforeEach(() => {
   vi.stubEnv('SERVERS_API_URL', '')
   vi.stubEnv('SERVERS_API_KEY', '')
   vi.stubEnv('NEWS_DATA_SOURCE', '')
+  vi.stubEnv('NEWS_GATEWAY_URL', '')
 })
 
 afterEach(() => {
@@ -153,5 +154,56 @@ describe('gatewayGet', () => {
     mockFetch.mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'))
     const { gatewayGet, GatewayError } = await load()
     await expect(gatewayGet('/v1/x', {}, { revalidate: 0 })).rejects.toBeInstanceOf(GatewayError)
+  })
+})
+
+describe('through the news gateway', () => {
+  const sent = () => {
+    const [url, init] = mockFetch.mock.calls[0]
+    return { url, init, headers: new Headers(init.headers) }
+  }
+  beforeEach(() => {
+    mockFetch.mockImplementation(async () => Response.json({ data: [], meta: {} }))
+  })
+
+  it('is not switched on by the gateway address the app already has', async () => {
+    vi.stubEnv('GATEWAY_API_URL', 'https://news.mukoko.dev')
+    const { gatewayEnabled } = await load()
+    expect(gatewayEnabled()).toBe(false)
+  })
+
+  it('needs no key, and sends none even when there is one', async () => {
+    configure()
+    vi.stubEnv('NEWS_GATEWAY_URL', 'https://news.mukoko.dev/')
+    const { gatewayEnabled, gatewayGet } = await load()
+    expect(gatewayEnabled()).toBe(true)
+    await gatewayGet('/v1/news/feed', { limit: 5 }, { revalidate: 30 })
+    expect(sent().url).toBe('https://news.mukoko.dev/v1/news/feed?limit=5')
+    expect(sent().headers.has('x-nyuchi-internal-key')).toBe(false)
+    expect(sent().headers.has('authorization')).toBe(false)
+    expect(sent().init.next).toMatchObject({ revalidate: 30 })
+  })
+
+  it('mongo still wins', async () => {
+    vi.stubEnv('NEWS_GATEWAY_URL', 'https://news.mukoko.dev')
+    vi.stubEnv('NEWS_DATA_SOURCE', 'mongo')
+    expect((await load()).gatewayEnabled()).toBe(false)
+  })
+
+  it('sends a reader’s sign-in when a read needs it, and never caches that answer', async () => {
+    vi.stubEnv('NEWS_GATEWAY_URL', 'https://news.mukoko.dev')
+    const { gatewayGet } = await load()
+    await gatewayGet('/v1/news/x', {}, { revalidate: 60, accessToken: 'reader' })
+    expect(sent().headers.get('authorization')).toBe('Bearer reader')
+    expect(sent().init.cache).toBe('no-store')
+    expect(sent().init.next).toBeUndefined()
+  })
+
+  it('never sends a reader’s sign-in to the Servers API', async () => {
+    configure()
+    const { gatewayGet } = await load()
+    await gatewayGet('/v1/news/x', {}, { revalidate: 0, accessToken: 'reader' })
+    expect(sent().headers.has('authorization')).toBe(false)
+    expect(sent().headers.get('x-nyuchi-internal-key')).toBe('nyk_news.nys_secret')
   })
 })

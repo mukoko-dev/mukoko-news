@@ -23,22 +23,27 @@ export const revalidate = 3600
 export async function GET(): Promise<Response> {
   const { claim } = await getLiveCoverageAction()
 
+  // Named crawler groups use their own rules, so share the path directives.
+  const directives = `Allow: /
+Disallow: /api/
+Disallow: /profile
+Disallow: /settings
+Disallow: /saved
+Disallow: /sign-in
+Disallow: /auth/
+Disallow: /embed/iframe
+Allow: /api/schema`
+
   const body = `# Mukoko News Robots.txt
 # ${BASE_URL}
 # Pan-African news aggregator. ${claim}
 
 User-agent: *
-Allow: /
-Disallow: /api/
-Disallow: /profile
-Disallow: /settings
-Disallow: /saved
-Disallow: /embed/iframe
-Allow: /api/schema
+${directives}
 
 # Google News bot - explicitly welcome
 User-agent: Googlebot-News
-Allow: /
+${directives}
 
 # Sitemaps
 Sitemap: ${BASE_URL}/sitemap.xml
