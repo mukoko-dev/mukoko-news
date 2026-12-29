@@ -9,9 +9,14 @@ import { NextRequest, NextResponse, type NextFetchEvent } from 'next/server'
 // /search, /embed/*, /api/health, the engagement APIs) must stay publicly
 // readable. Private pages check the verified session themselves; cookie
 // *presence* is spoofable, so nothing here counts as an auth check.
-const authkit = authkitMiddleware({
-  redirectUri: 'https://news.mukoko.com/auth/callback',
-})
+const redirectUri = 'https://news.mukoko.com/auth/callback'
+const authkit = authkitMiddleware({ redirectUri })
+
+// The access token handed to the Mukoko account site (/auth/account) is all
+// that site has until it asks again, so it gets at least four of a token's
+// five minutes. Every other path keeps AuthKit's own refresh buffer.
+const ACCOUNT_PATH = '/auth/account'
+const authkitForAccount = authkitMiddleware({ redirectUri, refreshBufferSeconds: 240 })
 
 // Markdown for Agents: an agent that sends `Accept: text/markdown` gets a clean
 // markdown representation of `/` and `/article/[id]`, while browsers keep the
@@ -36,7 +41,7 @@ export default function middleware(req: NextRequest, event: NextFetchEvent) {
       }
     }
   }
-  return authkit(req, event)
+  return req.nextUrl.pathname === ACCOUNT_PATH ? authkitForAccount(req, event) : authkit(req, event)
 }
 
 export const config = {

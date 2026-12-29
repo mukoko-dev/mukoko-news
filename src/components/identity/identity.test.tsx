@@ -287,7 +287,7 @@ describe("Settings", () => {
     settings("tab=security", person);
     expect(
       screen.getByRole("link", { name: /Where you are signed in/ }),
-    ).toHaveAttribute("href", "https://identity.mukoko.com/security");
+    ).toHaveAttribute("href", "https://identity.mukoko.com/security?app=news");
   });
 
   it("signs out here without the Security page", () => {
