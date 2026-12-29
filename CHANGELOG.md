@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: your signed-in devices are on one page for every Mukoko app (2026-12-29)
+
+- **Settings, Security opens the Mukoko account's own Security page**, which lists every device and signs out a lost one, in place of a copy of that list here. Password and passkeys are on the same page. You can still sign out of Mukoko News on this device from Settings. Refs #389.
+
 ### Fixed: sitemap only submits canonical Discover page (2026-12-28)
 
 - **Country and category filters remain available to readers**, but their query URLs are no longer submitted as separate sitemap entries because they declare `/discover` as canonical. The sitemap retains `/discover`, `/categories`, and recent canonical article URLs. Refs #123.
