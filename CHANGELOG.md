@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: opening Security no longer asks you to sign in a second time (2026-12-29)
+
+- **Mukoko News tells the Mukoko account site who is signed in** when a reader opens Security from Settings, with a sealed code that lasts a minute and works in that browser only. A reader who is signed out here signs in there, as before. Refs #391.
+
 ### Changed: your signed-in devices are on one page for every Mukoko app (2026-12-29)
 
 - **Settings, Security opens the Mukoko account's own Security page**, which lists every device and signs out a lost one, in place of a copy of that list here. Password and passkeys are on the same page. You can still sign out of Mukoko News on this device from Settings. Refs #389.
