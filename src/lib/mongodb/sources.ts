@@ -4,6 +4,7 @@
  */
 
 import { getDb, QUERY_MAX_TIME_MS } from './client'
+import { BYLINE_INDEX } from './authors'
 import { clampInt, MAX_LIMIT } from '@/lib/safety'
 
 interface MongoFeedSource {
@@ -277,10 +278,9 @@ export async function getStats(): Promise<{
 /**
  * How far back the author index looks, and how many authors it returns.
  *
- * Bounded for the same reason `getTrendingAuthors` is: unbounded, the group is
- * a COLLSCAN of a 1.47 GB collection and the FETCH of fat article documents is
- * what blows the socket timeout. A 30-day window rides
- * `status_1_datePublished_-1` as a range seek.
+ * A 30-day window is about 220,000 articles (2026-12-29), so the window alone
+ * does not make this cheap: reading those documents did not finish in 12 s.
+ * `BYLINE_INDEX` holds every field the group needs, so no document is read.
  *
  * The cap is on AUTHORS returned, not on articles scanned, so the ranking is
  * over the whole window rather than over an arbitrary first slice — a scan cap
@@ -311,45 +311,69 @@ export interface SourceAuthor {
  * read must not repeat it, hence the `author.name` path and the `$type` guard
  * that skips any legacy document storing a bare string.
  *
- * Fail-soft: an unreachable cluster yields an empty index and the filter
- * renders as unavailable rather than as "this author writes for nothing".
+ * The feeds come from the byline's newsrooms, because the index carries
+ * `mediaOrganizationId` and not `feedSourceId`. For the 42 of 738 newsrooms
+ * with more than one feed, that names all of the newsroom's feeds.
+ *
+ * Throws when the read fails, so the hour-long cache in front of it never
+ * stores the failure; the action turns it into an empty, unavailable filter.
+ * The hint is not retried without it: unhinted, this is the full read again.
  */
 export async function getSourceAuthors(limit = AUTHOR_INDEX_LIMIT): Promise<SourceAuthor[]> {
   limit = clampInt(limit, 1, 2000, AUTHOR_INDEX_LIMIT)
-  try {
-    const db = await getDb()
-    const since = new Date(Date.now() - AUTHOR_INDEX_WINDOW_DAYS * 86400_000)
-    const rows = await db
-      .collection('articles')
-      .aggregate<{ _id: string; articleCount: number; sourceIds: string[] }>([
+  const db = await getDb()
+  const since = new Date(Date.now() - AUTHOR_INDEX_WINDOW_DAYS * 86400_000)
+  const rows = await db
+    .collection('articles')
+    .aggregate<{ _id: string; articleCount: number; newsroomIds: Array<string | null> }>(
+      [
         {
           $match: {
             datePublished: { $gte: since },
             status: { $ne: 'rejected' },
             moderationStatus: { $ne: 'removed' },
-            'author.name': { $type: 'string', $ne: '' },
-            feedSourceId: { $type: 'string', $ne: '' },
+            'author.name': { $type: 'string', $gt: '' },
           },
         },
         {
           $group: {
             _id: '$author.name',
             articleCount: { $sum: 1 },
-            sourceIds: { $addToSet: '$feedSourceId' },
+            newsroomIds: { $addToSet: '$mediaOrganizationId' },
           },
         },
         { $sort: { articleCount: -1, _id: 1 } },
         { $limit: limit },
-      ])
-      .toArray()
+      ],
+      { hint: BYLINE_INDEX, maxTimeMS: QUERY_MAX_TIME_MS, readPreference: 'secondaryPreferred' }
+    )
+    .toArray()
 
-    return rows.map((r) => ({
-      name: String(r._id).trim(),
-      articleCount: r.articleCount,
-      sourceIds: r.sourceIds,
-    }))
-  } catch (error) {
-    console.error('[sources.getSourceAuthors]', error)
-    return []
+  const newsroomIds = [
+    ...new Set(rows.flatMap((r) => r.newsroomIds).filter((id): id is string => !!id)),
+  ]
+  const feeds = newsroomIds.length
+    ? await db
+        .collection<{ _id: string; mediaOrganizationId?: string }>('feedSources')
+        .find(
+          { mediaOrganizationId: { $in: newsroomIds } },
+          { projection: { mediaOrganizationId: 1 } }
+        )
+        .maxTimeMS(QUERY_MAX_TIME_MS)
+        .toArray()
+    : []
+  const feedsByNewsroom = new Map<string, string[]>()
+  for (const feed of feeds) {
+    const id = feed.mediaOrganizationId
+    if (!id) continue
+    const list = feedsByNewsroom.get(id)
+    if (list) list.push(feed._id)
+    else feedsByNewsroom.set(id, [feed._id])
   }
+
+  return rows.map((r) => ({
+    name: String(r._id).trim(),
+    articleCount: r.articleCount,
+    sourceIds: r.newsroomIds.flatMap((id) => (id ? feedsByNewsroom.get(id) ?? [] : [])),
+  }))
 }

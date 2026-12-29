@@ -17,6 +17,7 @@
 
 import { getDb } from './client'
 import { clampInt } from '@/lib/safety'
+import { SEARCH_HIDDEN } from './analytics'
 
 export interface CoveredCountry {
   code: string
@@ -141,13 +142,7 @@ async function countriesInWindow(since: Date): Promise<CoveredCountry[]> {
                   filter: [{ range: { path: 'datePublished', gte: since } }],
                   // `mustNot` is the exact semantics of `$ne`: it excludes the
                   // value AND keeps documents where the field is absent.
-                  // `moderationStatus` is not mapped in this index, so that
-                  // clause is inert today and becomes live the moment it is —
-                  // see the same note in `analytics.ts`.
-                  mustNot: [
-                    { text: { path: 'status', query: 'rejected' } },
-                    { text: { path: 'moderationStatus', query: 'removed' } },
-                  ],
+                  mustNot: SEARCH_HIDDEN,
                 },
               },
               facets: {
