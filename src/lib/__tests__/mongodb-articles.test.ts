@@ -872,9 +872,33 @@ describe('getRelatedArticles', () => {
 
     const related = await getRelatedArticles('a1', 2);
 
-    expect(articles.findCalls[2].filter).toEqual({ _id: { $in: ['new', 'old'] } });
+    expect(articles.findCalls[2].filter).toEqual({
+      _id: { $in: ['new', 'old'] },
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
+    });
     expect(articles.findCalls[2].projection).toEqual(LIST_PROJECTION);
     expect(related.map((a) => a.id)).toEqual(['new', 'old']);
+  });
+
+  it('does not hydrate a winner moderated between ranking and card read', async () => {
+    const picked = articleDoc({ _id: 'winner', headline: 'Winner', engagement: { tags: ['cyclone'] } });
+    const replacement = articleDoc({ _id: 'replacement', headline: 'Replacement' });
+    const articles = collectionStub({
+      findOne: [articleDoc({ engagement: { tags: ['cyclone'] } })],
+      // Candidate initially visible; the guarded winner read sees the removal.
+      find: [[picked], [], [replacement]],
+    });
+    useDb({ articles, feedSources: collectionStub({ find: [[sourceDoc()]] }) });
+
+    const related = await getRelatedArticles('a1', 1);
+
+    expect(articles.findCalls[2].filter).toEqual({
+      _id: { $in: ['winner'] },
+      status: { $in: ['approved', 'pending'] },
+      moderationStatus: { $in: ['active', 'flagged'] },
+    });
+    expect(related.map((article) => article.id)).toEqual(['replacement']);
   });
 
   it('a failed tag read is logged and the publisher fills the rail, rather than losing it', async () => {
