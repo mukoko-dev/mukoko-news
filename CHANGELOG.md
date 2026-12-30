@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Settings, Security opens the Mukoko account's own Security page**, which lists every device and signs out a lost one, in place of a copy of that list here. Password and passkeys are on the same page. You can still sign out of Mukoko News on this device from Settings. Refs #389.
 
+### Fixed: three reads no longer go through every article (2026-12-29)
+
+- **The query console's filter lists and its coverage table, and the author filter on Sources, no longer read whole articles.** The filter lists alone read 686,000 of 871,000 articles and timed out. All three now count from an index. Refs #325.
+- **Removed articles are no longer counted** in the console's figures (except for text searches) or in the country coverage figures. The filter meant to leave them out matched nothing, so about 62,000 were counted over 90 days.
+- **The author filter on Sources matches by newsroom**, so an author shows all of their newsroom's feeds. 42 of 738 newsrooms have more than one feed.
+
 ### Fixed: sitemap only submits canonical Discover page (2026-12-28)
 
 - **Country and category filters remain available to readers**, but their query URLs are no longer submitted as separate sitemap entries because they declare `/discover` as canonical. The sitemap retains `/discover`, `/categories`, and recent canonical article URLs. Refs #123.

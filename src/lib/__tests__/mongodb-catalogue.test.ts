@@ -12,7 +12,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getCategories, getTrendingTags, getTrendingCategories } from '../mongodb/categories';
-import { getSources, getSourceArticleCounts, getTrendingAuthors, getStats } from '../mongodb/sources';
+import { getSources, getSourceArticleCounts, getSourceAuthors, getTrendingAuthors, getStats } from '../mongodb/sources';
 import { getTopCountriesByRecentVolume } from '../mongodb/coverage';
 import { getDb } from '../mongodb/client';
 import { collectionStub, dbStub, type CollectionStub } from './helpers/mongo';
@@ -295,6 +295,38 @@ describe('getSourceArticleCounts', () => {
       articles: facet(Array.from({ length: 1000 }, (_, i) => ({ _id: `s${i}`, count: 1 }))),
     });
     await expect(getSourceArticleCounts()).rejects.toThrow('not complete');
+  });
+});
+
+describe('getSourceAuthors', () => {
+  it('reads the covering index and never an article document', async () => {
+    // Without the index this read all 220,000 articles of the last 30 days.
+    const articles = collectionStub({
+      aggregate: [[{ _id: 'Tendai Moyo', articleCount: 42, newsroomIds: ['org-herald', null] }]],
+    });
+    const feedSources = collectionStub({
+      find: [
+        [
+          { _id: 'src-herald-main', mediaOrganizationId: 'org-herald' },
+          { _id: 'src-herald-sport', mediaOrganizationId: 'org-herald' },
+        ],
+      ],
+    });
+    useDb({ articles, feedSources });
+
+    expect(await getSourceAuthors()).toEqual([
+      { name: 'Tendai Moyo', articleCount: 42, sourceIds: ['src-herald-main', 'src-herald-sport'] },
+    ]);
+
+    const { pipeline, options } = articles.aggregateCalls[0];
+    expect(options).toMatchObject({ hint: 'authorName_1_datePublished_-1_covering', maxTimeMS: 15000 });
+    // Not in the index: naming it would bring the documents back in.
+    expect(JSON.stringify(pipeline)).not.toContain('feedSourceId');
+  });
+
+  it('throws on a failed read, so the hourly cache never keeps an empty list', async () => {
+    useDb({ articles: collectionStub({ aggregate: [new Error('timeout')] }) });
+    await expect(getSourceAuthors()).rejects.toThrow('timeout');
   });
 });
 

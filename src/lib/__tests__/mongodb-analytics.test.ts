@@ -89,7 +89,7 @@ function deepRow(over: Record<string, unknown> = {}) {
 /** The shape the compound builder produces, as the assertions read it. */
 type SearchCompound = {
   filter: Array<Record<string, { path: string; gte?: Date; lt?: Date; value?: string[] }>>;
-  mustNot: Array<{ text: { path: string; query: string } }>;
+  mustNot: Array<{ equals: { path: string; value: string } }>;
   must?: Array<{ text: { query: string; path: string[] } }>;
 };
 
@@ -276,8 +276,8 @@ describe('runCorpusQuery — where the filters go', () => {
     // absent. A `filter` clause would drop every article that has never been
     // moderated — which is all of them.
     const { mustNot } = await compoundFor({});
-    expect(mustNot.map((m) => m.text.path)).toEqual(['status', 'moderationStatus']);
-    expect(mustNot.map((m) => m.text.query)).toEqual(['rejected', 'removed']);
+    expect(mustNot.map((m) => m.equals.path)).toEqual(['status', 'moderationStatus']);
+    expect(mustNot.map((m) => m.equals.value)).toEqual(['rejected', 'removed']);
   });
 
   it('filters country on the article’s own countryCode, with no feedSources join', async () => {
@@ -586,14 +586,17 @@ describe('runCorpusQuery — result shaping', () => {
 describe('getCoverageConcentration', () => {
   const rows = [
     {
-      _id: 'ZW',
-      articles: 100,
-      sources: [
-        { sourceId: 'src-1', n: 90 },
-        { sourceId: 'src-2', n: 10 },
-      ],
+      facet: {
+        country: { buckets: [{ _id: 'ZW', count: 100 }, { _id: 'LS', count: 20 }, { _id: 'LY', count: 1 }] },
+        source: {
+          buckets: [
+            { _id: 'src-1', count: 90 },
+            { _id: 'src-3', count: 20 },
+            { _id: 'src-2', count: 10 },
+          ],
+        },
+      },
     },
-    { _id: 'LS', articles: 20, sources: [{ sourceId: 'src-3', n: 20 }] },
   ];
 
   async function run(days?: number) {
@@ -602,8 +605,9 @@ describe('getCoverageConcentration', () => {
       feedSources: collectionStub({
         find: [
           [
-            { _id: 'src-1', name: 'The Herald' },
-            { _id: 'src-3', name: 'Lesotho Times' },
+            { _id: 'src-1', name: 'The Herald', countryCode: 'ZW' },
+            { _id: 'src-2', countryCode: 'ZW' },
+            { _id: 'src-3', name: 'Lesotho Times', countryCode: 'LS' },
           ],
         ],
       }),
@@ -641,12 +645,27 @@ describe('getCoverageConcentration', () => {
     expect(result.uncovered[0]).toHaveProperty('name');
   });
 
+  it('does not call a country uncovered when only another country\'s source reached it', async () => {
+    const result = await run();
+    expect(result.uncovered.map((c) => c.code)).not.toContain('LY');
+    expect(result.countries.map((c) => c.code)).not.toContain('LY');
+  });
+
+  it('counts in the search index and never groups documents', async () => {
+    // Grouping read every article in the window: about 220,000 for 30 days.
+    const articles = collectionStub({ aggregate: [rows] });
+    useDb({ articles, feedSources: collectionStub({ find: [[]] }) });
+    await getCoverageConcentration({});
+    expect(articles.aggregateCalls).toHaveLength(1);
+    expect(articles.aggregateCalls[0].pipeline.map((s) => Object.keys(s as object)[0])).toEqual(['$searchMeta']);
+  });
+
   it('falls back to the raw source id when a name is unresolvable', async () => {
     useDb({
       articles: collectionStub({
-        aggregate: [[{ _id: 'ZW', articles: 5, sources: [{ sourceId: 'ghost', n: 5 }] }]],
+        aggregate: [[{ facet: { source: { buckets: [{ _id: 'ghost', count: 5 }] } } }]],
       }),
-      feedSources: collectionStub({ find: [[]] }),
+      feedSources: collectionStub({ find: [[{ _id: 'ghost', countryCode: 'ZW' }]] }),
     });
     const result = await getCoverageConcentration({});
     expect(result.countries[0].topSourceName).toBe('ghost');
@@ -680,8 +699,10 @@ describe('getQueryFacets', () => {
         aggregate: [
           [
             {
-              countries: [{ _id: 'ZW', n: 900 }],
-              categories: [{ _id: 'politics', n: 400 }],
+              facet: {
+                country: { buckets: [{ _id: 'ZW', count: 900 }] },
+                category: { buckets: [{ _id: 'politics', count: 400 }] },
+              },
             },
           ],
         ],
@@ -697,7 +718,7 @@ describe('getQueryFacets', () => {
   it('falls back to the raw code for a country not in the constant', async () => {
     useDb({
       articles: collectionStub({
-        aggregate: [[{ countries: [{ _id: 'XX', n: 1 }], categories: [] }]],
+        aggregate: [[{ facet: { country: { buckets: [{ _id: 'XX', count: 1 }] } } }]],
       }),
     });
     expect((await getQueryFacets({})).countries[0].name).toBe('XX');
@@ -723,10 +744,16 @@ describe('getQueryFacets', () => {
 
     await getQueryFacets({ days: 99_999 });
 
-    const match = (articles.aggregateCalls[0].pipeline as Array<{
-      $match?: { datePublished: { $gte: Date } };
-    }>)[0].$match!;
-    const ageDays = (Date.now() - match.datePublished.$gte.getTime()) / 86_400_000;
+    // One index-only stage: a `$match` over documents here read 686,000 articles.
+    const pipeline = articles.aggregateCalls[0].pipeline as Array<{
+      $searchMeta: {
+        facet: { operator: { compound: { filter: Array<{ range: { gte: Date } }>; mustNot: unknown[] } } };
+      };
+    }>;
+    expect(pipeline).toHaveLength(1);
+    const { filter, mustNot } = pipeline[0].$searchMeta.facet.operator.compound;
+    expect(mustNot).toContainEqual({ equals: { path: 'moderationStatus', value: 'removed' } });
+    const ageDays = (Date.now() - filter[0].range.gte.getTime()) / 86_400_000;
     expect(ageDays).toBeLessThanOrEqual(MAX_WINDOW_DAYS + 1);
   });
 

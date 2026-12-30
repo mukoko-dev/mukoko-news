@@ -226,14 +226,14 @@ describe("getLiveCountries", () => {
         facet: {
           operator: {
             compound: {
-              mustNot: Array<{ text: { path: string; query: string } }>;
+              mustNot: Array<{ equals: { path: string; value: string } }>;
             };
           };
         };
       };
     };
     const mustNot = stage.$searchMeta.facet.operator.compound.mustNot;
-    expect(mustNot.map((m) => [m.text.path, m.text.query])).toEqual([
+    expect(mustNot.map((m) => [m.equals.path, m.equals.value])).toEqual([
       ["status", "rejected"],
       ["moderationStatus", "removed"],
     ]);

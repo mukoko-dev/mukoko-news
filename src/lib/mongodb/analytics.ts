@@ -50,6 +50,21 @@ const BASE_MATCH = {
   moderationStatus: { $ne: 'removed' },
 } as const
 
+/**
+ * `BASE_MATCH` as Atlas Search `mustNot` clauses.
+ *
+ * `equals`, not `text`: both fields are mapped as `token`, and `text` on a
+ * token field matches nothing, without an error. Measured 2026-12-29 on a
+ * 90-day window: `text` left all 685,819 articles in, `equals` 623,858.
+ */
+export const SEARCH_HIDDEN: Document[] = [
+  { equals: { path: 'status', value: 'rejected' } },
+  { equals: { path: 'moderationStatus', value: 'removed' } },
+]
+
+/** Atlas Search's ceiling for one string facet. */
+const MAX_FACET_BUCKETS = 1000
+
 const COUNTRY_NAMES: Record<string, string> = Object.fromEntries(
   COUNTRIES.map((c) => [c.code, c.name])
 )
@@ -573,14 +588,9 @@ function dayBoundaries(query: NormalizedQuery): Date[] {
  *
  * `mustNot` is the exact semantics of `$ne` — it excludes the named value AND
  * keeps documents where the field is absent, which is what `BASE_MATCH` means.
- * `moderationStatus` is NOT mapped in either index, so that clause is currently
- * inert (verified: Atlas accepts an unmapped path in `mustNot` without error).
- * It is written anyway because it costs nothing and becomes live the moment the
- * field is mapped — and because it is true today regardless: measured
- * 2026-09-14, `moderationStatus` is `removed` on 0 of 65,813 articles and
- * `flagged` on 0, so the moderation path has never once been exercised. The
- * deep pass applies it in MQL for real, which is what keeps a removed article
- * out of the sample list — the only place one would be shown to a person.
+ * See `SEARCH_HIDDEN` for the clauses. `articles_text_search` does not map
+ * `moderationStatus`, so a text query's counts still include removed articles;
+ * the deep pass applies the filter in MQL, which keeps them out of the samples.
  */
 function buildCompound(query: NormalizedQuery, index: SearchIndexName): Document {
   const { $gte: gte, $lt: lt } = buildMatch(query).datePublished as { $gte: Date; $lt: Date }
@@ -601,10 +611,7 @@ function buildCompound(query: NormalizedQuery, index: SearchIndexName): Document
 
   const compound: Document = {
     filter,
-    mustNot: [
-      { text: { path: 'status', query: 'rejected' } },
-      { text: { path: 'moderationStatus', query: 'removed' } },
-    ],
+    mustNot: SEARCH_HIDDEN,
   }
   if (query.q) compound.must = [{ text: { query: query.q, path: TEXT_PATHS } }]
   return compound
@@ -1329,6 +1336,15 @@ export const EMPTY_CONCENTRATION = (days: number): CoverageConcentration => {
  * This is the honest counterweight to a country article-count bar chart: a
  * country can look well covered on volume while every story comes from a single
  * outlet, which is an editorial risk, not coverage.
+ *
+ * Counted in the search index, never by grouping documents: the `$group` this
+ * replaced read every article in the window (about 220,000 on 2026-12-29).
+ *
+ * A facet cannot cross country with source, so each source counts towards the
+ * country it is registered in. That matched the article's own country on all
+ * but 1,559 of 871,183 articles. A country reached only through another
+ * country's sources has no split to report: it is left out of `countries`, and
+ * out of `uncovered` too, because it does have articles.
  */
 export async function getCoverageConcentration({
   days = DEFAULT_WINDOW_DAYS,
@@ -1339,40 +1355,73 @@ export async function getCoverageConcentration({
     const to = new Date()
     const from = new Date(to.getTime() - (windowDays - 1) * 86_400_000)
 
-    const rows = await db
+    const meta = await db
       .collection('articles')
-      .aggregate<{
-        _id: string
-        articles: number
-        sources: Array<{ sourceId: string; n: number }>
-      }>([
-        {
-          $match: {
-            ...BASE_MATCH,
-            datePublished: { $gte: new Date(`${isoDay(from)}T00:00:00.000Z`) },
-            countryCode: { $type: 'string' },
+      .aggregate<SearchMetaResult>(
+        [
+          {
+            $searchMeta: {
+              index: 'articles_insights',
+              facet: {
+                operator: {
+                  compound: {
+                    filter: [
+                      {
+                        range: {
+                          path: 'datePublished',
+                          gte: new Date(`${isoDay(from)}T00:00:00.000Z`),
+                        },
+                      },
+                    ],
+                    mustNot: SEARCH_HIDDEN,
+                  },
+                },
+                facets: {
+                  country: { type: 'string', path: 'countryCode', numBuckets: 100 },
+                  source: { type: 'string', path: 'feedSourceId', numBuckets: MAX_FACET_BUCKETS },
+                },
+              },
+            },
           },
-        },
-        { $group: { _id: { country: '$countryCode', source: '$feedSourceId' }, n: { $sum: 1 } } },
-        {
-          $group: {
-            _id: '$_id.country',
-            articles: { $sum: '$n' },
-            sources: { $push: { sourceId: '$_id.source', n: '$n' } },
-          },
-        },
-        { $sort: { articles: -1 } },
-      ], AGG_OPTS)
+        ],
+        AGG_OPTS
+      )
       .toArray()
+      .then((result) => result[0])
 
-    const allSourceIds = [...new Set(rows.flatMap((r) => r.sources.map((s) => s.sourceId)))]
-    const sourceDocs = allSourceIds.length
+    const sourceCounts = termRows(bucketsOf(meta, 'source'))
+    // At the ceiling some sources are missing, and every share would be wrong.
+    if (sourceCounts.length >= MAX_FACET_BUCKETS) {
+      throw new Error(`article counts by source are not complete (${sourceCounts.length} buckets)`)
+    }
+    const sourceDocs = sourceCounts.length
       ? await db
-          .collection<{ _id: string; name?: string }>('feedSources')
-          .find({ _id: { $in: allSourceIds } }, { projection: { name: 1 } })
+          .collection<{ _id: string; name?: string; countryCode?: string }>('feedSources')
+          .find(
+            { _id: { $in: sourceCounts.map((s) => s.term) } },
+            { projection: { name: 1, countryCode: 1 } }
+          )
+          .maxTimeMS(ANALYTICS_TIMEOUT_MS)
           .toArray()
       : []
     const sourceNames = new Map(sourceDocs.map((s) => [s._id, s.name ?? s._id]))
+    const sourceCountry = new Map(sourceDocs.map((s) => [s._id, s.countryCode]))
+
+    const byCountry = new Map<string, Array<{ sourceId: string; n: number }>>()
+    for (const { term: sourceId, count: n } of sourceCounts) {
+      const code = sourceCountry.get(sourceId)
+      if (!code) continue
+      const list = byCountry.get(code)
+      if (list) list.push({ sourceId, n })
+      else byCountry.set(code, [{ sourceId, n }])
+    }
+    const rows = [...byCountry]
+      .map(([code, sources]) => ({
+        _id: code,
+        articles: sources.reduce((acc, s) => acc + s.n, 0),
+        sources,
+      }))
+      .sort((a, b) => b.articles - a.articles)
 
     const countries: ConcentrationRow[] = rows.map((r) => {
       const sorted = [...r.sources].sort((a, b) => b.n - a.n)
@@ -1389,7 +1438,10 @@ export async function getCoverageConcentration({
       }
     })
 
-    const covered = new Set(countries.map((c) => c.code))
+    const covered = new Set([
+      ...countries.map((c) => c.code),
+      ...termRows(bucketsOf(meta, 'country')).map((c) => c.term),
+    ])
     const uncovered = COUNTRIES.filter((c) => !covered.has(c.code)).map((c) => ({
       code: c.code,
       name: c.name,
@@ -1432,35 +1484,41 @@ export async function getQueryFacets({
   try {
     const db = await getDb()
     const since = new Date(Date.now() - windowDays * 86_400_000)
-    const match = { ...BASE_MATCH, datePublished: { $gte: since } }
 
-    const [rows] = await db
+    // The search index, never a `$facet` over documents: that pipeline read the
+    // whole 90-day window, 685,825 of 871,183 articles on 2026-12-29, and could
+    // only time out. The same counts take under a second here.
+    const [meta] = await db
       .collection('articles')
-      .aggregate<{
-        countries: Array<{ _id: string; n: number }>
-        categories: Array<{ _id: string; n: number }>
-      }>([
-        { $match: match },
-        {
-          $facet: {
-            countries: [
-              { $match: { countryCode: { $type: 'string' } } },
-              { $group: { _id: '$countryCode', n: { $sum: 1 } } },
-              { $sort: { n: -1 } },
-            ],
-            categories: [
-              { $unwind: '$engagement.interest_categories' },
-              { $group: { _id: '$engagement.interest_categories', n: { $sum: 1 } } },
-              { $match: { _id: { $type: 'string', $ne: '' } } },
-              { $sort: { n: -1 } },
-              { $limit: 40 },
-            ],
+      .aggregate<SearchMetaResult>(
+        [
+          {
+            $searchMeta: {
+              index: 'articles_insights',
+              facet: {
+                operator: {
+                  compound: {
+                    filter: [{ range: { path: 'datePublished', gte: since } }],
+                    mustNot: SEARCH_HIDDEN,
+                  },
+                },
+                facets: {
+                  country: { type: 'string', path: 'countryCode', numBuckets: 100 },
+                  category: {
+                    type: 'string',
+                    path: 'engagement.interest_categories',
+                    numBuckets: 40,
+                  },
+                },
+              },
+            },
           },
-        },
-      ], AGG_OPTS)
+        ],
+        AGG_OPTS
+      )
       .toArray()
 
-    if (!rows) return EMPTY_FACETS
+    if (!meta) return EMPTY_FACETS
 
     // Sources are deliberately NOT a facet here. The console has no source
     // <select> — a source filter is arrived at by clicking a bar in "Who is
@@ -1468,12 +1526,15 @@ export async function getQueryFacets({
     // only to serialize them into the RSC payload unread was a round trip and a
     // payload for nothing.
     return {
-      countries: rows.countries.map((c) => ({
-        code: c._id,
-        name: COUNTRY_NAMES[c._id] ?? c._id,
-        articles: c.n,
+      countries: termRows(bucketsOf(meta, 'country')).map((c) => ({
+        code: c.term,
+        name: COUNTRY_NAMES[c.term] ?? c.term,
+        articles: c.count,
       })),
-      categories: rows.categories.map((c) => ({ slug: c._id, articles: c.n })),
+      categories: termRows(bucketsOf(meta, 'category')).map((c) => ({
+        slug: c.term,
+        articles: c.count,
+      })),
     }
   } catch (error) {
     console.error('[analytics.getQueryFacets]', error)
