@@ -69,7 +69,7 @@
     "tailwindcss": ">=4.3.5",
     "typescript": "^6.0.3",
     "vite": ">=8.4.2",
-    "vite-plus": ">=1.10.0",
+    "vite-plus": ">=1.12.0",
     "vitest": ">=4.1.12",
     "wrangler": ">=4.130.0"
   }
