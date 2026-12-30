@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from '@/components/ui/intent-link'
 import { getRelatedArticlesAction } from '@/lib/actions/feed'
 import { CompactCard } from '@/components/compact-card'
@@ -17,37 +17,59 @@ import type { Article } from '@/lib/api'
  * button — on the one page where the reader has already told us what interests
  * them.
  *
- * Loaded on the client, after paint, deliberately: these are the most reads on
- * this page and the rail sits below the fold, so making the article
- * itself wait on it would trade the thing the reader came for against a thing
- * they have not scrolled to. Nothing renders until it resolves — no skeleton
- * for a section that may legitimately be empty, and no empty "More in …"
- * heading when it is.
+ * Loaded only when the reader approaches the rail: these are the most reads
+ * on this page and the rail sits below the fold. Readers who leave before
+ * reaching it incur no recommendation read. An inert observation marker is
+ * the only placeholder; no empty "More in …" heading or skeleton is shown.
  */
-export function RelatedArticles({
+export function RelatedArticles(props: { articleId: string; category?: string }) {
+  return <RelatedArticlesForStory key={props.articleId} {...props} />
+}
+
+function RelatedArticlesForStory({
   articleId,
   category,
 }: {
   articleId: string
   category?: string
 }) {
+  const marker = useRef<HTMLDivElement>(null)
   const [related, setRelated] = useState<Article[]>([])
 
   useEffect(() => {
     let live = true
-    getRelatedArticlesAction(articleId, 3)
-      .then((articles) => {
-        if (live) setRelated(articles)
-      })
-      // Fail-soft: the section simply does not appear. An article page must not
-      // surface an error for a recommendation strip.
-      .catch(() => {})
+    let started = false
+    let observer: IntersectionObserver | undefined
+    const load = () => {
+      if (!live || started) return
+      started = true
+      observer?.disconnect()
+      getRelatedArticlesAction(articleId, 3)
+        .then((articles) => {
+          if (live) setRelated(articles)
+        })
+        // Never retain a success from another story or render an error rail.
+        .catch(() => {
+          if (live) setRelated([])
+        })
+    }
+
+    if (marker.current && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) load()
+      }, { rootMargin: '600px 0px' })
+      observer.observe(marker.current)
+    } else {
+      // Progressive enhancement: browsers without the API keep the old behavior.
+      load()
+    }
     return () => {
       live = false
+      observer?.disconnect()
     }
   }, [articleId])
 
-  if (related.length === 0) return null
+  if (related.length === 0) return <div ref={marker} aria-hidden="true" className="h-px" />
 
   const heading = category ? `More in ${category}` : 'Related stories'
   const seeAll = category ? `/discover?category=${encodeURIComponent(category)}` : '/discover'

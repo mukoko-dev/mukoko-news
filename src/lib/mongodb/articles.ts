@@ -1148,9 +1148,10 @@ export async function getRelatedArticles(articleId: string, limit = 5): Promise<
   }
 
   const ids = rankRelated(article, byTag, slug ? { slug, articles: inCategory } : null, limit)
+  // Moderation can change between ranking and hydration. Recheck the winners.
   const picked = ids.length
     ? await col
-        .find({ _id: { $in: ids } }, { projection: LIST_PROJECTION })
+        .find({ _id: { $in: ids }, ...VISIBLE_FILTER }, { projection: LIST_PROJECTION })
         .maxTimeMS(RELATED_MAX_TIME_MS)
         .toArray()
     : []
