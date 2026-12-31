@@ -138,8 +138,7 @@ describe("Profile", () => {
           entityName: "Harare Weekly",
           entityType: "organization",
           role: "admin",
-          title: null,
-          capabilities: ["entity:read", "entity:manage"],
+          roleEvidence: "verified_match",
         },
       ],
     });
@@ -148,6 +147,174 @@ describe("Profile", () => {
       "href",
       "https://admin.mukoko.com/news",
     );
+  });
+
+  it("shows a family once with Guardian, separately from organizations", () => {
+    profile("", {
+      person,
+      organizations: [
+        {
+          entityId: "family-1",
+          entityName: "Our family",
+          entityType: "family",
+          role: "guardian",
+          roleEvidence: "verified_match",
+        },
+        {
+          entityId: "org-1",
+          entityName: "Our organization",
+          entityType: "organization",
+          role: null,
+          roleEvidence: "verified_match",
+        },
+      ],
+    });
+    expect(screen.getAllByText("Our family")).toHaveLength(1);
+    expect(screen.getByText("Your families")).toBeInTheDocument();
+    expect(screen.getByText("Guardian")).toBeInTheDocument();
+    expect(screen.getByText("Role unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Member")).toBeNull();
+    expect(screen.queryByText(/You can /)).toBeNull();
+  });
+
+  it("shows unobtrusive per-role evidence without replacing canonical roles or implying authority", () => {
+    profile("", {
+      person,
+      membershipsDegraded: true,
+      organizations: [
+        {
+          entityId: "family-1",
+          entityName: "Our family",
+          entityType: "family",
+          role: "guardian",
+          roleEvidence: "mongo_only",
+        },
+        {
+          entityId: "org-1",
+          entityName: "Role disagrees",
+          entityType: "organization",
+          role: "member",
+          roleEvidence: "verified_mismatch",
+        },
+        {
+          entityId: "org-2",
+          entityName: "Role lookup failed",
+          entityType: "organization",
+          role: "admin",
+          roleEvidence: "unavailable",
+        },
+        {
+          entityId: "org-3",
+          entityName: "Separate seat",
+          entityType: "organization",
+          role: "founder",
+          roleEvidence: "staff_separate",
+        },
+        {
+          entityId: "org-4",
+          entityName: "Matched role",
+          entityType: "organization",
+          role: "editor",
+          roleEvidence: "verified_match",
+        },
+      ],
+    });
+    expect(screen.getByText("Guardian")).toBeInTheDocument();
+    expect(screen.getByText("Member")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Recorded role differs from WorkOS; needs reconciliation/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/WorkOS role could not be verified/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Separate entity membership. Staff permissions are checked separately/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Editor")).toBeInTheDocument();
+    expect(screen.queryByText("Admin console")).toBeNull();
+    expect(screen.queryByText(/You can /)).toBeNull();
+  });
+
+  it("shows canonical staff name and role without an organization seat or admin grant", () => {
+    profile("", {
+      person,
+      staffAffiliation: {
+        status: "verified",
+        name: "Canonical staff organization",
+        roleSlugs: ["staff-admin"],
+      },
+      organizations: [
+        {
+          entityId: "family-1",
+          entityName: "Our family",
+          entityType: "family",
+          role: "guardian",
+          roleEvidence: "verified_match",
+        },
+      ],
+    });
+    expect(screen.getByText("Staff affiliation")).toBeInTheDocument();
+    expect(screen.getAllByText("Canonical staff organization")).toHaveLength(1);
+    expect(screen.getByText("Staff-admin")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Platform permissions are checked separately/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Guardian")).toBeInTheDocument();
+    expect(screen.queryByText("Your organizations")).toBeNull();
+    expect(screen.queryByText("Admin console")).toBeNull();
+  });
+
+  it("shows an unavailable staff proof without inventing an affiliation", () => {
+    profile("", {
+      person,
+      staffAffiliation: { status: "unavailable" },
+      organizations: [
+        {
+          entityId: "family-1",
+          entityName: "Our family",
+          entityType: "family",
+          role: "guardian",
+          roleEvidence: "verified_match",
+        },
+      ],
+    });
+    expect(
+      screen.getByText(/Your staff affiliation could not be verified/),
+    ).toHaveAttribute("role", "status");
+    expect(screen.getByText("Guardian")).toBeInTheDocument();
+    expect(screen.queryByText("Admin console")).toBeNull();
+  });
+
+  it("shows verified rows but explicitly warns about an incomplete directory", () => {
+    profile("", {
+      person,
+      membershipsDegraded: true,
+      organizations: [
+        {
+          entityId: "family-1",
+          entityName: "Our family",
+          entityType: "family",
+          role: "guardian",
+          roleEvidence: "verified_match",
+        },
+      ],
+    });
+    expect(screen.getByText("Guardian")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Some memberships could not be verified/),
+    ).toHaveAttribute("role", "status");
+  });
+
+  it("distinguishes a failed membership read from an empty list", () => {
+    profile("", { person, organizations: null });
+    expect(
+      screen.getByText(/Your memberships could not be loaded/),
+    ).toHaveAttribute("role", "status");
+    expect(screen.queryByText("You are not in an organization.")).toBeNull();
   });
 
   it("saves one full name and shows it", async () => {

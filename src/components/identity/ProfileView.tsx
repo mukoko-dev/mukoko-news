@@ -23,7 +23,11 @@ import {
   SettingsSection,
 } from "@/components/ui/settings-layout";
 import { NEWS_ADMIN_URL } from "@/lib/admin-console";
-import type { EntityAccess } from "@/lib/auth/entity-access";
+import type {
+  ProfileMembership,
+  StaffAffiliation,
+  RoleEvidence,
+} from "@/lib/profile-memberships";
 import {
   PROFILE_TABS,
   profileHref,
@@ -31,7 +35,7 @@ import {
   type ProfileTabId,
 } from "@/lib/identity-links";
 import type { IdentityPerson } from "@/lib/identity-page";
-import { allowsLine, roleLabel } from "@/lib/membership-words";
+import { roleLabel } from "@/lib/membership-words";
 import { useSharedActivities } from "@/lib/use-shared-activities";
 import { useSharedInterests } from "@/lib/use-shared-interests";
 import {
@@ -47,10 +51,14 @@ import { useTabAddress } from "./use-tab-address";
 export function ProfileView({
   person,
   organizations,
+  membershipsDegraded = false,
+  staffAffiliation = { status: "none" },
   adminTier,
 }: {
   person: IdentityPerson | null;
-  organizations: EntityAccess[];
+  organizations: ProfileMembership[] | null;
+  membershipsDegraded?: boolean;
+  staffAffiliation?: StaffAffiliation;
   /** The kind of staff access, or null for everyone else. */
   adminTier: string | null;
 }) {
@@ -107,6 +115,8 @@ export function ProfileView({
           addresses={mine.addresses}
           onOpenAddress={openSection}
           organizations={organizations}
+          membershipsDegraded={membershipsDegraded}
+          staffAffiliation={staffAffiliation}
           adminTier={adminTier}
           onOpenApps={() => openSection("apps")}
         />
@@ -119,15 +129,37 @@ function YouTab({
   addresses,
   onOpenAddress,
   organizations,
+  membershipsDegraded,
+  staffAffiliation,
   adminTier,
   onOpenApps,
 }: {
   addresses: MyAddresses | null | undefined;
   onOpenAddress: (kind: AddressKind) => void;
-  organizations: EntityAccess[];
+  organizations: ProfileMembership[] | null;
+  membershipsDegraded: boolean;
+  staffAffiliation: StaffAffiliation;
   adminTier: string | null;
   onOpenApps: () => void;
 }) {
+  const families = organizations?.filter((o) => o.entityType === "family");
+  const other = organizations?.filter((o) => o.entityType !== "family");
+  const roleNotes: Partial<Record<RoleEvidence, string>> = {
+    verified_mismatch:
+      "Recorded role differs from WorkOS; needs reconciliation.",
+    unavailable: "WorkOS role could not be verified.",
+    staff_separate:
+      "Separate entity membership. Staff permissions are checked separately.",
+  };
+  const display = (rows: ProfileMembership[]) =>
+    rows.map((o) => ({
+      id: o.entityId,
+      name:
+        o.entityName ??
+        (o.entityType === "family" ? "Unnamed family" : "Unnamed organization"),
+      role: o.role?.trim() ? roleLabel(null, o.role) : "Role unavailable",
+      allows: roleNotes[o.roleEvidence],
+    }));
   return (
     <>
       <SettingsSection title="Your account" quiet rows>
@@ -149,17 +181,46 @@ function YouTab({
           onClick={onOpenApps}
         />
       </SettingsSection>
-      {/* An empty list can also mean that it was not read, so nothing is said. */}
-      {organizations.length > 0 && (
+      {(organizations === null || membershipsDegraded) && (
+        <SettingsSection title="Your memberships" quiet rows>
+          <p role="status">
+            {organizations === null
+              ? "Your memberships could not be loaded. Please try again later."
+              : "Some memberships could not be verified. The list may be incomplete."}
+          </p>
+        </SettingsSection>
+      )}
+      {organizations !== null && staffAffiliation.status !== "none" && (
+        <SettingsSection title="Staff affiliation" quiet rows>
+          {staffAffiliation.status === "verified" ? (
+            <OrganizationList
+              organizations={[
+                {
+                  id: "verified-staff-affiliation",
+                  name: staffAffiliation.name,
+                  role: staffAffiliation.roleSlugs.length
+                    ? staffAffiliation.roleSlugs
+                        .map((slug) => roleLabel(null, slug))
+                        .join(", ")
+                    : "Staff role unavailable",
+                  allows:
+                    "Staff affiliation only. Platform permissions are checked separately.",
+                },
+              ]}
+            />
+          ) : (
+            <p role="status">Your staff affiliation could not be verified.</p>
+          )}
+        </SettingsSection>
+      )}
+      {!!families?.length && (
+        <SettingsSection title="Your families" quiet rows>
+          <OrganizationList organizations={display(families)} />
+        </SettingsSection>
+      )}
+      {!!other?.length && (
         <SettingsSection title="Your organizations" quiet rows>
-          <OrganizationList
-            organizations={organizations.map((o) => ({
-              id: o.entityId,
-              name: o.entityName ?? "Unnamed organization",
-              role: roleLabel(o.title, o.role),
-              allows: allowsLine(o.capabilities),
-            }))}
-          />
+          <OrganizationList organizations={display(other)} />
         </SettingsSection>
       )}
     </>
